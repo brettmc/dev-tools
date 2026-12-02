@@ -28,6 +28,8 @@ abstract class AbstractReleaseCommand extends BaseCommand
     protected ?string $token = null;
     protected bool $dry_run = false;
     protected string $source_branch = 'main';
+    /** @var list<string> what problem() reported, including those a dry run carried on past */
+    protected array $problems = [];
 
     public function __construct(?GitHub $github = null)
     {
@@ -118,6 +120,7 @@ abstract class AbstractReleaseCommand extends BaseCommand
      */
     protected function problem(string $message): bool
     {
+        $this->problems[] = $message;
         if ($this->dry_run) {
             $this->output->writeln("<comment>[DRY-RUN] {$message}</comment>");
 

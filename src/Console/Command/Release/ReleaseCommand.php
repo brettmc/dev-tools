@@ -103,6 +103,7 @@ class ReleaseCommand extends AbstractReleaseCommand
             'sha' => $this->sha,
             'releases' => $this->releases,
             'skipped' => $this->skipped,
+            'problems' => $this->problems,
             'completed' => $status === Command::SUCCESS,
         ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), OutputInterface::OUTPUT_RAW);
 

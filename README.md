@@ -738,14 +738,18 @@ errors go to stderr. The object is printed however the run ends, so a workflow c
     "skipped": [
         {"repository": "opentelemetry-php/context", "reason": "no CHANGELOG.md section newer than 1.4.0"}
     ],
+    "problems": [],
     "completed": true
 }
 ```
 
 - `releases` are in the order they were made. With `--dry-run` they are the releases that would be
   made, and `url` is null.
-- `target` is the split commit tagged.
+- `target` is the split commit tagged. In a dry run that found no split commit, it is the branch.
 - `skipped` holds the packages with changes that were not released, and why.
+- `problems` holds what made the release unsafe, such as a split that gitsplit hasn't pushed yet or
+  commits in a split that are not upstream. A real run stops at the first. A dry run carries on past
+  each one and still reports `completed`, so check `problems` before trusting its `releases`.
 - `completed` is false, and the exit status non-zero, when the run failed, a failed request included.
   `releases` then holds those made before it. The reason is on stderr.
 - `sha` is null when the run failed before choosing the commit, on the checkout say.
