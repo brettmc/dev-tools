@@ -1053,6 +1053,17 @@ class ReleaseCommandTest extends TestCase
         ], $this->json()['problems']);
     }
 
+    public function test_json_format_is_printed_when_a_problem_is_not_utf8(): void
+    {
+        $this->logError = "fatal: bad object \xff";
+
+        $this->run_release('', ['--format' => 'json'], false);
+
+        $this->assertSame([
+            "The commits to src/SemConv of abc123 cannot be read by git: fatal: bad object \u{FFFD}",
+        ], $this->json()['problems']);
+    }
+
     public function test_json_format_is_printed_without_a_token(): void
     {
         $status = $this->run_release('', ['--format' => 'json', '--token' => null], false);

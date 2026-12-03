@@ -105,7 +105,7 @@ class ReleaseCommand extends AbstractReleaseCommand
             'skipped' => $this->skipped,
             'problems' => $this->problems,
             'completed' => $status === Command::SUCCESS,
-        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR), OutputInterface::OUTPUT_RAW);
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR), OutputInterface::OUTPUT_RAW);
 
         return $status;
     }

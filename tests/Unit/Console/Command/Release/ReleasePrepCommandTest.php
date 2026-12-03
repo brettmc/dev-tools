@@ -505,6 +505,16 @@ class ReleasePrepCommandTest extends TestCase
         $this->assertSame(['Added' => ['A feature.'], 'Fixed' => ['A bug.', 'Another.']], $json['packages'][0]['changes']);
     }
 
+    public function test_json_format_is_printed_when_a_changelog_is_not_utf8(): void
+    {
+        $this->monorepo(['src/API' => ['api', "# Changelog\n\n## Unreleased\n\n### Fixed\n\n- Caf\xe9 bug.\n"]]);
+
+        $this->prep(['--dry-run' => true, '--format' => 'json'], ['capture_stderr_separately' => true]);
+
+        $json = json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR);
+        $this->assertSame(['Fixed' => ["Caf\u{FFFD} bug."]], $json['packages'][0]['changes']);
+    }
+
     public function test_json_format_with_nothing_to_release(): void
     {
         $this->monorepo(['src/API' => ['api', self::EMPTY]]);
