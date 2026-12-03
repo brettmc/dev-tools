@@ -307,7 +307,7 @@ class ReleasePrepCommand extends AbstractReleaseCommand
             'release' => in_array(true, array_map(static fn (PrepEntry $entry): bool => $entry->version !== null, $this->entries), true),
             'completed' => $completed,
             'markdown' => $completed ? $this->markdown() : '',
-        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_INVALID_UTF8_SUBSTITUTE | JSON_THROW_ON_ERROR);
     }
 
     /**

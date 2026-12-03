@@ -936,6 +936,7 @@ class ReleaseCommandTest extends TestCase
                 ['repository' => 'opentelemetry-php/sdk', 'version' => '1.16.0', 'target' => 'sdk-0', 'latest' => true, 'draft' => false, 'url' => null],
             ],
             'skipped' => [],
+            'problems' => [],
             'completed' => true,
         ], $this->json());
         $this->assertStringContainsString('[DRY-RUN] https://api.github.com/repos/opentelemetry-php/api/releases', $this->errors());
@@ -1009,6 +1010,7 @@ class ReleaseCommandTest extends TestCase
             'sha' => null,
             'releases' => [],
             'skipped' => [],
+            'problems' => [],
             'completed' => false,
         ], $this->json());
         $this->assertStringContainsString('release:run needs --path', $this->errors());
@@ -1025,6 +1027,41 @@ class ReleaseCommandTest extends TestCase
         $this->assertSame([], $this->json()['releases']);
         $this->assertFalse($this->json()['completed']);
         $this->assertStringContainsString('gitsplit may not have pushed it', $this->errors());
+    }
+
+    public function test_json_format_dry_run_lists_the_problems_it_carried_on_past(): void
+    {
+        $this->splitPushed = false;
+
+        $status = $this->run_release('', ['--dry-run' => true, '--format' => 'json'], false);
+
+        $this->assertSame(0, $status);
+        $this->assertTrue($this->json()['completed']);
+        $this->assertSame([
+            'opentelemetry-php/sem-conv main has no commit with the src/SemConv of abc123 yet. gitsplit may not have pushed it; wait for it and run release:run again.',
+        ], $this->json()['problems']);
+    }
+
+    public function test_json_format_lists_the_problem_that_stopped_the_run(): void
+    {
+        $this->splitPushed = false;
+
+        $this->run_release('', ['--format' => 'json'], false);
+
+        $this->assertSame([
+            'opentelemetry-php/sem-conv main has no commit with the src/SemConv of abc123 yet. gitsplit may not have pushed it; wait for it and run release:run again.',
+        ], $this->json()['problems']);
+    }
+
+    public function test_json_format_is_printed_when_a_problem_is_not_utf8(): void
+    {
+        $this->logError = "fatal: bad object \xff";
+
+        $this->run_release('', ['--format' => 'json'], false);
+
+        $this->assertSame([
+            "The commits to src/SemConv of abc123 cannot be read by git: fatal: bad object \u{FFFD}",
+        ], $this->json()['problems']);
     }
 
     public function test_json_format_is_printed_without_a_token(): void
