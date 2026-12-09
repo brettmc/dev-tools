@@ -159,6 +159,19 @@ class UnreleasedWriterTest extends TestCase
         $this->assertSame("## Unreleased\n\n### Fixed\n\n- A bug ([#12][]).\n- Another, in [the PR][#12].\n\n" . self::RELEASED . $this->definition(12), $result);
     }
 
+    public function test_a_number_defined_for_another_repository_gets_an_inline_link(): void
+    {
+        $contrib = "[#14]: https://github.com/open-telemetry/opentelemetry-php-contrib/pull/14\n";
+
+        $result = $this->add("## Unreleased\n\n" . self::RELEASED . $contrib, [["### Fixed\n\n- A bug.\n- Another ([#14]).\n", 14]]);
+
+        $this->assertSame(
+            "## Unreleased\n\n### Fixed\n\n- A bug ([#14](https://github.com/open-telemetry/opentelemetry-php/pull/14)).\n"
+            . "- Another ([#14]) ([#14](https://github.com/open-telemetry/opentelemetry-php/pull/14)).\n\n" . self::RELEASED . $contrib,
+            $result,
+        );
+    }
+
     public function test_no_link_without_a_pull_request(): void
     {
         $result = $this->add("## Unreleased\n\n" . self::RELEASED . self::DEFINITION_1, [["### Fixed\n\n- A bug.\n", null]]);

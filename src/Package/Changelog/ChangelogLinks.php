@@ -110,6 +110,11 @@ final class ChangelogLinks
         return $found;
     }
 
+    public function url(string $label): ?string
+    {
+        return $this->urls[strtolower($label)] ?? null;
+    }
+
     /**
      * The reference `[$label]` as an inline link, or a bare `#12` for a pull request or issue of $repository.
      */
@@ -120,7 +125,7 @@ final class ChangelogLinks
 
     private function resolve(string $reference, string $label, string $repository): string
     {
-        $url = $this->urls[strtolower($label)] ?? null;
+        $url = $this->url($label);
         if ($url === null) {
             return $reference;
         }

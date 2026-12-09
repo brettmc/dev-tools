@@ -546,6 +546,19 @@ class GitHubTest extends TestCase
         $this->assertSame([12, 9], $this->github->commitPullRequests('o/r', 'abc'));
     }
 
+    public function test_commit_pull_requests_are_fetched_once_per_commit(): void
+    {
+        $this->respond(self::API . '/commits/abc/pulls', [['number' => 12, 'merged_at' => '2026-12-01T00:00:00Z']]);
+        $this->respond(self::API . '/commits/def/pulls', []);
+
+        $this->github->commitPullRequests('o/r', 'abc');
+        $this->github->commitPullRequests('o/r', 'def');
+
+        $this->assertSame([12], $this->github->commitPullRequests('o/r', 'abc'));
+        $paths = array_map(static fn (RequestInterface $r): string => $r->getUri()->getPath(), $this->requests);
+        $this->assertSame(['/repos/o/r/commits/abc/pulls', '/repos/o/r/commits/def/pulls'], $paths);
+    }
+
     public function test_a_commit_pushed_straight_to_a_branch_has_no_pull_requests(): void
     {
         $this->respond(self::API . '/commits/abc/pulls', []);

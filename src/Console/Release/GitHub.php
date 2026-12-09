@@ -26,6 +26,8 @@ class GitHub
     private ?string $token = null;
     /** @var array<string, true> the labels known to exist, by `repository#label` */
     private array $labels = [];
+    /** @var array<string, list<int>> the merged pull requests of each commit, by `repository@sha` */
+    private array $commitPulls = [];
     private OutputInterface $output;
 
     /**
@@ -327,12 +329,16 @@ class GitHub
 
     /**
      * The numbers of the merged pull requests that brought $sha in. For a commit on the default
-     * branch, that is the one that introduced it.
+     * branch, that is the one that introduced it. Each commit is asked about once, as one pull
+     * request can add fragments to many packages.
      *
      * @return list<int>
      */
     public function commitPullRequests(string $repository, string $sha): array
     {
+        if (isset($this->commitPulls["{$repository}@{$sha}"])) {
+            return $this->commitPulls["{$repository}@{$sha}"];
+        }
         $url = self::API . "{$repository}/commits/{$sha}/pulls";
         $numbers = [];
         foreach (self::list($this->expect('GET', $url, 200), $url) as $pull) {
@@ -341,7 +347,7 @@ class GitHub
             }
         }
 
-        return $numbers;
+        return $this->commitPulls["{$repository}@{$sha}"] = $numbers;
     }
 
     /**

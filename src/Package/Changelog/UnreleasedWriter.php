@@ -36,7 +36,7 @@ final class UnreleasedWriter
         }
         $eol = array_values(array_filter(array_column($lines, 1)))[0] ?? "\n";
 
-        [$bullets, $references] = self::bullets($fragments, $repository);
+        [$bullets, $references] = self::bullets($fragments, $repository, new ChangelogLinks($markdown));
         [$start, $end, $definitions] = self::find($lines);
         [$before, $after] = self::insertions($lines, $start, $end, array_column($definitions, 0), $bullets);
         $tail = [];
@@ -97,10 +97,13 @@ final class UnreleasedWriter
 
     /**
      * @param list<array{0: Fragment, 1: ?int}> $fragments
+     * A `[#12]` that $existing already defines as another URL, such as a pull request of another
+     * repository, keeps that meaning, so the link to pull request 12 is written inline instead.
+     *
      * @return array{0: array<string, list<string>>, 1: array<int, string>} the lines to write by
      *         ChangelogSection value, and the URL of each pull request they reference, by number
      */
-    private static function bullets(array $fragments, string $repository): array
+    private static function bullets(array $fragments, string $repository, ChangelogLinks $existing): array
     {
         $bullets = [];
         $references = [];
@@ -109,11 +112,12 @@ final class UnreleasedWriter
                 foreach ($list as $bullet) {
                     if ($number !== null) {
                         $url = sprintf(self::PULL_REQUEST, $repository, $number);
-                        $links = new ChangelogLinks("[#{$number}]: {$url}");
+                        $taken = ($existing->url("#{$number}") ?? $url) !== $url;
+                        $links = $taken ? $existing : new ChangelogLinks("[#{$number}]: {$url}");
                         if (!$links->linksTo($bullet, $url)) {
-                            $bullet = self::link($bullet, $number);
+                            $bullet = self::link($bullet, $number, $taken ? $url : null);
                         }
-                        if (in_array("#{$number}", $links->references($bullet), true)) {
+                        if (!$taken && in_array("#{$number}", $links->references($bullet), true)) {
                             $references[$number] = $url;
                         }
                     }
@@ -128,10 +132,12 @@ final class UnreleasedWriter
 
     /**
      * $bullet with a link to pull request $number before the full stop of its last line outside a
-     * code block, or at the end of that line when it has none.
+     * code block, or at the end of that line when it has none. The link is a reference, or inline
+     * to $url when one is given.
      */
-    private static function link(string $bullet, int $number): string
+    private static function link(string $bullet, int $number, ?string $url = null): string
     {
+        $link = $url === null ? "[#{$number}]" : "[#{$number}]({$url})";
         $lines = explode("\n", $bullet);
         $fences = new CodeFences();
         $last = 0;
@@ -142,8 +148,8 @@ final class UnreleasedWriter
         }
         $line = rtrim($lines[$last]);
         $lines[$last] = str_ends_with($line, '.')
-            ? substr($line, 0, -1) . " ([#{$number}])."
-            : "{$line} ([#{$number}])";
+            ? substr($line, 0, -1) . " ({$link})."
+            : "{$line} ({$link})";
 
         return implode("\n", $lines);
     }

@@ -404,8 +404,9 @@ When it writes, `release:prep` finds the pull request that added each fragment:
 3. A fragment with no pull request, or not committed yet, is written without a link.
 
 Each entry gets a link before its final full stop, so `- A fix.` becomes `- A fix ([#12]).`, and
-`CHANGELOG.md` gets the matching `[#12]: https://...` definition. An entry that already links to its
-pull request is left as it is. Entries go in after those already under Unreleased, in the order
+`CHANGELOG.md` gets the matching `[#12]: https://...` definition. When `[#12]` is already defined
+as something else, such as a pull request of another repository, the link is written inline
+instead. An entry that already links to its pull request is left as it is. Entries go in after those already under Unreleased, in the order
 their pull requests merged, with uncommitted fragments last. A section missing from Unreleased is
 added in the order of the table above.
 
