@@ -300,6 +300,21 @@ class ReleasePrepCommandTest extends TestCase
         $this->assertTrue($this->hasFragment('src/API', 'notes.txt'));
     }
 
+    public function test_other_files_among_the_fragments_are_warned_about(): void
+    {
+        $this->monorepo(['src/API' => ['api', self::FIXED]]);
+        $this->fragment('src/API', 'fix.MD', "### Fixed\n\n- A fix.\n");
+        $this->fragment('src/API', 'sub/fix.md', "### Fixed\n\n- A fix.\n");
+        $this->fragment('src/API', '.gitkeep', '');
+
+        $this->assertSame(Command::SUCCESS, $this->prep(['--dry-run' => true]));
+        $display = $this->tester->getDisplay();
+        $this->assertStringContainsString('- src/API/.changelog/fix.MD is not a fragment, as only *.md files are read', $display);
+        $this->assertStringContainsString('- src/API/.changelog/sub is not a fragment, as only *.md files are read', $display);
+        $this->assertStringNotContainsString('.gitkeep', $display);
+        $this->assertStringContainsString('1.10.2', $display);
+    }
+
     public function test_a_fragment_that_does_not_parse_fails_naming_its_file_and_line(): void
     {
         $this->monorepo(['src/API' => ['api', self::FIXED]]);
@@ -347,7 +362,7 @@ class ReleasePrepCommandTest extends TestCase
             'src/API/.changelog/gone.md' => ['sha' => 'sha-gone', 'subject' => 'Released already (#5)'],
             'src/API/.changelog/d.md' => ['sha' => 'sha-d', 'subject' => 'Fix D'],
         ];
-        $this->pulls = ['sha-b' => [11], 'sha-d' => []];
+        $this->pulls = ['sha-b' => [11], 'sha-a' => [10], 'sha-d' => []];
 
         $this->assertSame(Command::SUCCESS, $this->prep([], ['interactive' => false]));
 
@@ -357,7 +372,11 @@ class ReleasePrepCommandTest extends TestCase
             $this->changelog('src/API')
         );
         $this->assertSame(
-            ['https://api.github.com/repos/open-telemetry/opentelemetry-php/commits/sha-b/pulls', 'https://api.github.com/repos/open-telemetry/opentelemetry-php/commits/sha-d/pulls'],
+            [
+                'https://api.github.com/repos/open-telemetry/opentelemetry-php/commits/sha-b/pulls',
+                'https://api.github.com/repos/open-telemetry/opentelemetry-php/commits/sha-a/pulls',
+                'https://api.github.com/repos/open-telemetry/opentelemetry-php/commits/sha-d/pulls',
+            ],
             array_values(preg_grep('#/pulls$#', $this->requests)),
         );
         $display = $this->tester->getDisplay();
@@ -369,6 +388,21 @@ class ReleasePrepCommandTest extends TestCase
             $this->assertFalse($this->hasFragment('src/API', "{$name}.md"));
             $this->assertStringContainsString("  src/API/.changelog/{$name}.md\n", $display);
         }
+    }
+
+    public function test_a_subject_number_is_used_only_when_github_agrees(): void
+    {
+        $this->monorepo(['src/API' => ['api', self::EMPTY]]);
+        $this->fragment('src/API', 'a.md', "### Fixed\n\n- Fix A.\n");
+        $this->fragment('src/API', 'b.md', "### Fixed\n\n- Fix B.\n");
+        $this->added = [
+            'src/API/.changelog/a.md' => ['sha' => 'sha-a', 'subject' => 'Fix A (#1234)'],
+            'src/API/.changelog/b.md' => ['sha' => 'sha-b', 'subject' => 'Fix B (#21)'],
+        ];
+        $this->pulls = ['sha-a' => [1300], 'sha-b' => [20, 21]];
+
+        $this->assertSame(Command::SUCCESS, $this->prep([], ['interactive' => false]));
+        $this->assertStringContainsString("- Fix A ([#1300]).\n- Fix B ([#21]).\n", $this->changelog('src/API'));
     }
 
     public function test_a_failed_pull_request_lookup_fails_and_writes_nothing(): void
@@ -393,6 +427,20 @@ class ReleasePrepCommandTest extends TestCase
         $this->assertStringContainsString('shallow clone', $this->tester->getDisplay());
         $this->assertSame(self::FIXED, $this->changelog('src/API'));
         $this->assertTrue($this->hasFragment('src/API', 'fix.md'));
+    }
+
+    public function test_fragment_pull_requests_are_found_before_any_package_is_written(): void
+    {
+        $this->monorepo(['src/API' => ['api', self::ADDED], 'src/SDK' => ['sdk', self::FIXED]]);
+        $this->alias('src/API', 'open-telemetry/api', '1.10.x-dev');
+        $this->fragment('src/SDK', 'fix.md', "### Fixed\n\n- A fix.\n");
+        $this->shallow = true;
+
+        $this->assertSame(Command::FAILURE, $this->prep([], ['interactive' => false]));
+        $this->assertStringContainsString('shallow clone', $this->tester->getDisplay());
+        $this->assertSame(self::ADDED, $this->changelog('src/API'));
+        $this->assertSame('1.10.x-dev', $this->branchAlias('src/API'));
+        $this->assertSame(self::FIXED, $this->changelog('src/SDK'));
     }
 
     public function test_a_fragment_that_cannot_be_deleted_fails(): void
@@ -430,6 +478,7 @@ class ReleasePrepCommandTest extends TestCase
         $this->monorepo(['src/API' => ['api', self::FIXED]]);
         $this->fragment('src/API', 'fix.md', "### Fixed\n\n- A fix.\n");
         $this->added = ['src/API/.changelog/fix.md' => ['sha' => 'sha1', 'subject' => 'Fix (#12)']];
+        $this->pulls = ['sha1' => [12]];
 
         $this->assertSame(Command::SUCCESS, $this->prep(['--format' => 'json'], ['interactive' => false, 'capture_stderr_separately' => true]));
 
@@ -1221,9 +1270,9 @@ class ReleasePrepCommandTest extends TestCase
 
     private function fragment(string $prefix, string $name, string $content): void
     {
-        $dir = $this->root->url() . "/{$prefix}/.changelog";
-        is_dir($dir) || mkdir($dir, 0o777, true);
-        file_put_contents("{$dir}/{$name}", $content);
+        $file = $this->root->url() . "/{$prefix}/.changelog/{$name}";
+        is_dir(dirname($file)) || mkdir(dirname($file), 0o777, true);
+        file_put_contents($file, $content);
     }
 
     private function hasFragment(string $prefix, string $name): bool

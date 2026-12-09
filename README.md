@@ -198,11 +198,13 @@ A fragment holds what would go under `## Unreleased`, without the pull request l
 - Spans are no longer dropped at shutdown.
 ```
 
-Every `*.md` file in `.changelog/` is a fragment. The rules are those of Unreleased, held more
-strictly: each section at most once and not empty, at least one entry, and no link definitions.
-A fragment that breaks them fails `release:prep`, naming the file and line.
+Every `*.md` file in `.changelog/` is a fragment. `release:prep` warns about any other file there
+that isn't hidden, such as `fix.MD`, as it won't be released. The rules are those of Unreleased,
+held more strictly: each section at most once and not empty, at least one entry, and no link
+definitions. A fragment that breaks them fails `release:prep`, naming the file and line.
 
-`changelog:check` does not read fragments yet.
+`changelog:check` does not read fragments yet, so a pull request that adds one in place of an
+Unreleased entry fails it. Until it does, [skip the check](#skip-the-check) for that pull request.
 
 ## Check changelogs in a pull request
 
@@ -380,11 +382,13 @@ released.
 
 When it writes, `release:prep` finds the pull request that added each fragment:
 
-1. It takes the newest commit that added the file. A fragment name used again after a release
-   deleted it is matched to its new pull request.
-2. A commit subject ending in `(#N)`, as GitHub writes for a squash merge, gives the number.
-3. Otherwise it asks GitHub which merged pull request brought that commit in.
-4. A fragment with no pull request, or not committed yet, is written without a link.
+1. It takes the newest commit on the branch's first-parent history that added the file. For a
+   branch merged with a merge commit, that is the merge. A fragment name used again after a
+   release deleted it is matched to its new pull request.
+2. It asks GitHub which merged pull requests brought that commit in. When there are several, the
+   one a commit subject ends with, as in `(#N)`, is used, otherwise the first. A subject alone is
+   not trusted, as a backport or revert names another pull request.
+3. A fragment with no pull request, or not committed yet, is written without a link.
 
 Each entry gets a link before its final full stop, so `- A fix.` becomes `- A fix ([#12]).`, and
 `CHANGELOG.md` gets the matching `[#12]: https://...` definition. An entry that already links to its
@@ -393,7 +397,9 @@ their pull requests merged, with uncommitted fragments last. A section missing f
 added in the order of the table above.
 
 The report lists each fragment and its pull request, and the deleted fragments are listed with the
-changed files. Finding the commits needs the full history, so a shallow clone with fragments fails.
+changed files. Every pull request is found before any package is written, so a failed lookup
+changes nothing. Finding the commits needs the full history, so a shallow clone with fragments
+fails.
 `--dry-run` reads no history and asks GitHub nothing, so it works in a shallow clone.
 
 ### Tag order and constraint warnings

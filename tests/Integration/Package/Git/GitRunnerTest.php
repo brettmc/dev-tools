@@ -228,6 +228,26 @@ class GitRunnerTest extends TestCase
         $this->assertSame(['src/API/.changelog/b.md', 'src/API/.changelog/a.md', 'src/API/.changelog/c.md'], array_keys($added));
     }
 
+    public function test_added_by_is_in_the_order_files_reached_the_branch_not_commit_order(): void
+    {
+        $this->commit();
+        $this->git('switch', '--quiet', '-c', 'fix-a');
+        $this->commitFile('src/API/.changelog/a.md', 'Add a', '2026-01-01T00:00:00Z');
+        $this->git('switch', '--quiet', '-');
+        $this->commitFile('src/API/.changelog/b.md', 'Add b (#21)', '2026-01-05T00:00:00Z');
+        (new Process(
+            ['git', '-c', 'user.name=test', '-c', 'user.email=test@example.com', 'merge', '--no-ff', '--quiet', '-m', 'Merge pull request #20 from fix-a', 'fix-a'],
+            $this->dir,
+            ['GIT_AUTHOR_DATE' => '2026-01-10T00:00:00Z', 'GIT_COMMITTER_DATE' => '2026-01-10T00:00:00Z'],
+        ))->mustRun();
+        $merge = trim($this->git('rev-parse', 'HEAD'));
+
+        $added = (new GitRunner())->addedBy($this->dir, 'src/API/.changelog');
+
+        $this->assertSame(['src/API/.changelog/b.md', 'src/API/.changelog/a.md'], array_keys($added));
+        $this->assertSame(['sha' => $merge, 'subject' => 'Merge pull request #20 from fix-a'], $added['src/API/.changelog/a.md']);
+    }
+
     public function test_added_by_of_a_directory_never_committed_is_empty(): void
     {
         $this->commit();

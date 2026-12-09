@@ -97,6 +97,20 @@ class UnreleasedWriterTest extends TestCase
         $this->assertSame("## Unreleased\n\n### Fixed\n\n- A bug ([#1]).\n- Another ([#12]).\n\n" . self::DEFINITION_1 . $this->definition(12), $result);
     }
 
+    public function test_a_definition_inside_unreleased_does_not_end_it(): void
+    {
+        $unreleased = "## Unreleased\n\n### Added\n\n- X ([#1]).\n\n" . self::DEFINITION_1 . "\n### Fixed\n\n- Y.\n";
+
+        $this->assertSame(
+            str_replace('- Y.', "- Y.\n- Z.", $unreleased) . "\n" . self::RELEASED,
+            $this->add($unreleased . "\n" . self::RELEASED, [["### Fixed\n\n- Z.\n", null]]),
+        );
+        $this->assertSame(
+            "## Unreleased\n\n### Fixed\n\n- Y ([#1]).\n- Z.\n\n" . self::DEFINITION_1 . "\n" . self::RELEASED,
+            $this->add("## Unreleased\n\n### Fixed\n\n- Y ([#1]).\n" . self::DEFINITION_1 . "\n" . self::RELEASED, [["### Fixed\n\n- Z.\n", null]]),
+        );
+    }
+
     public function test_entries_go_at_the_end_when_unreleased_ends_the_file(): void
     {
         $this->assertSame("## Unreleased\n\n### Fixed\n\n- A bug.\n", $this->add('## Unreleased', [["### Fixed\n\n- A bug.\n", null]]));
@@ -155,6 +169,15 @@ class UnreleasedWriterTest extends TestCase
             "\n" . $this->definition(5) . $this->definition(7) . $this->definition(10) . $this->definition(12) . $this->definition(200) . $this->definition(300) . "[spec]: https://example.com\n",
             $result,
         );
+    }
+
+    public function test_definitions_out_of_order_get_new_ones_after_the_last(): void
+    {
+        $definitions = $this->definition(200) . $this->definition(10) . $this->definition(5);
+
+        $result = $this->add("## Unreleased\n\n" . self::RELEASED . $definitions, [["### Fixed\n\n- A.\n", 12]]);
+
+        $this->assertStringEndsWith("\n" . $definitions . $this->definition(12), $result);
     }
 
     public function test_an_existing_definition_is_kept_and_not_repeated(): void

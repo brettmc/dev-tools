@@ -249,6 +249,11 @@ class ReleasePrepCommand extends AbstractReleaseCommand
             }
         }
         $this->order = $this->report_order($entries);
+        if (!$dryRun && !$this->find_fragment_pulls($entries)) {
+            $output->writeln(sprintf('<error>%d problems, see above</error>', $this->failures));
+
+            return Command::FAILURE;
+        }
 
         $written = [];
         $aliases = [];
@@ -607,7 +612,7 @@ class ReleasePrepCommand extends AbstractReleaseCommand
             $entry->version = $override;
             $entry->forced = true;
             $entry->reason = 'set by --set';
-            $entry->warnings = $this->major_warnings($latest, $override, $entry);
+            array_push($entry->warnings, ...$this->major_warnings($latest, $override, $entry));
 
             return;
         }
@@ -622,13 +627,14 @@ class ReleasePrepCommand extends AbstractReleaseCommand
             $this->versionSources->resolve($entry->package, $path, $prefix)
         );
         $entry->reason = $suggestion->reason;
-        $entry->warnings = $suggestion->warnings;
+        array_push($entry->warnings, ...$suggestion->warnings);
         $entry->version = $suggestion->version;
         $entry->undecided = $suggestion->undecided;
     }
 
     /**
      * Every *.md file in $directory is a fragment, so one with a typo in its name is not left out.
+     * Anything else that is not hidden gets a warning, as it will not be released.
      *
      * @return array<string, Fragment>|null by path relative to the checkout, in name order, or null
      *         when one does not parse, having said why
@@ -638,10 +644,14 @@ class ReleasePrepCommand extends AbstractReleaseCommand
         if (!is_dir($directory)) {
             return [];
         }
-        $names = array_filter(
-            scandir($directory) ?: [],
-            static fn (string $name): bool => str_ends_with($name, '.md') && is_file("{$directory}/{$name}"),
-        );
+        $names = [];
+        foreach (scandir($directory) ?: [] as $name) {
+            if (str_ends_with($name, '.md') && is_file("{$directory}/{$name}")) {
+                $names[] = $name;
+            } elseif (!str_starts_with($name, '.')) {
+                $entry->warnings[] = "{$prefix}/" . self::FRAGMENT_DIR . "/{$name} is not a fragment, as only *.md files are read";
+            }
+        }
 
         $fragments = [];
         $parsed = true;
@@ -661,8 +671,32 @@ class ReleasePrepCommand extends AbstractReleaseCommand
     }
 
     /**
+     * Finds the pull requests of the fragments of every package being released before any is
+     * written, so a failure leaves them all as they were.
+     *
+     * @param list<PrepEntry> $entries
+     */
+    private function find_fragment_pulls(array $entries): bool
+    {
+        foreach ($entries as $entry) {
+            if ($entry->version === null || $entry->fragments === []) {
+                continue;
+            }
+            $pulls = $this->fragment_pulls($entry);
+            if ($pulls === null) {
+                return false;
+            }
+            $entry->pulls = $pulls;
+        }
+
+        return true;
+    }
+
+    /**
      * The fragments of $entry in the order their pull requests merged, each with the number of that
-     * pull request. A fragment not committed yet comes last, as it will merge last.
+     * pull request. GitHub says which pull requests merged the commit that added it. A subject
+     * ending in `(#N)` only picks among them, as a backport or revert names some other pull
+     * request. A fragment not committed yet comes last, as it will merge last.
      *
      * @return list<array{0: Fragment, 1: ?int}>|null null when the pull requests cannot be found,
      *         having said why
@@ -684,9 +718,9 @@ class ReleasePrepCommand extends AbstractReleaseCommand
                 if (!isset($entry->fragments[$file])) {
                     continue;
                 }
-                $number = preg_match('/\(#(\d+)\)$/', $commit['subject'], $matches) === 1
-                    ? (int) $matches[1]
-                    : $this->github->commitPullRequests($this->upstream, $commit['sha'])[0] ?? null;
+                $pulls = $this->github->commitPullRequests($this->upstream, $commit['sha']);
+                $subject = preg_match('/\(#(\d+)\)$/', $commit['subject'], $matches) === 1 ? (int) $matches[1] : null;
+                $number = in_array($subject, $pulls, true) ? $subject : $pulls[0] ?? null;
                 $ordered[$file] = [$entry->fragments[$file], $number];
                 $lines[] = $number === null ? "{$file}: no pull request found, so no link" : "{$file}: #{$number}";
             }
@@ -819,12 +853,8 @@ class ReleasePrepCommand extends AbstractReleaseCommand
 
         try {
             $changelog = (string) file_get_contents($file);
-            if ($entry->fragments !== []) {
-                $fragments = $this->fragment_pulls($entry);
-                if ($fragments === null) {
-                    return false;
-                }
-                $changelog = $this->writer->add($changelog, $fragments, $this->upstream);
+            if ($entry->pulls !== []) {
+                $changelog = $this->writer->add($changelog, $entry->pulls, $this->upstream);
             }
             $updated = $this->rewriter->release($changelog, (string) $entry->version, $date);
         } catch (ChangelogException $e) {

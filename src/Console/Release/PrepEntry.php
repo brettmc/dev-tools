@@ -20,6 +20,8 @@ class PrepEntry
     public ?ChangelogLinks $links = null;
     /** @var array<string, Fragment> its changelog fragments, in name order, by path relative to the checkout */
     public array $fragments = [];
+    /** @var list<array{0: Fragment, 1: ?int}> its fragments in merge order, each with its pull request, found before writing */
+    public array $pulls = [];
     /** the package name, from its composer.json */
     public string $package = '';
     /** @var array<string, mixed> its decoded composer.json, empty when there is none */

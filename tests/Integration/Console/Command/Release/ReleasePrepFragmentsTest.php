@@ -25,6 +25,8 @@ class ReleasePrepFragmentsTest extends TestCase
     private const DEFINITION_1 = "[#1]: https://github.com/open-telemetry/opentelemetry-php/pull/1\n";
 
     private string $dir;
+    /** @var array<string, int> the pull request that merged each squashed commit */
+    private array $pulls = [];
     private CommandTester $tester;
 
     #[\Override]
@@ -68,8 +70,8 @@ class ReleasePrepFragmentsTest extends TestCase
 
         $this->write('src/SDK/CHANGELOG.md', "# Changelog\n\n## Unreleased\n\n## 1.0.0 - 2026-12-01\n\n### Fixed\n\n- An old fix ([#1]).\n\n" . self::DEFINITION_1);
         $this->commit('Release (#5)');
-        $this->squash('fix-a', 'Fix A (#10)');
-        $this->squash('fix-b', 'Fix B (#11)');
+        $this->squash('fix-a', 'Fix A', 10);
+        $this->squash('fix-b', 'Fix B', 11);
 
         $this->assertSame(Command::SUCCESS, $this->prep(), $this->tester->getDisplay());
         $this->assertSame(
@@ -93,8 +95,12 @@ class ReleasePrepFragmentsTest extends TestCase
     {
         $tip = trim($this->git('rev-parse', 'HEAD'));
         $client = $this->createMock(ClientInterface::class);
-        $client->method('sendRequest')->willReturnCallback(static function (RequestInterface $request) use ($tip): Response {
+        $pulls = $this->pulls;
+        $client->method('sendRequest')->willReturnCallback(static function (RequestInterface $request) use ($tip, $pulls): Response {
             $url = (string) $request->getUri();
+            if (preg_match('#/commits/([0-9a-f]+)/pulls$#', $url, $m) === 1 && isset($pulls[$m[1]])) {
+                return new Response(200, [], json_encode([['number' => $pulls[$m[1]], 'merged_at' => '2026-12-05T00:00:00Z']]));
+            }
 
             return match (true) {
                 str_ends_with($url, '/git/ref/heads/main') => new Response(200, [], json_encode(['ref' => 'refs/heads/main', 'object' => ['sha' => $tip]])),
@@ -109,10 +115,11 @@ class ReleasePrepFragmentsTest extends TestCase
         return $this->tester->execute(['--path' => $this->dir, '--date' => '2026-12-09'], ['interactive' => false]);
     }
 
-    private function squash(string $branch, string $message): void
+    private function squash(string $branch, string $title, int $pull): void
     {
         $this->git('merge', '--squash', '--quiet', $branch);
-        $this->commit($message);
+        $this->commit("{$title} (#{$pull})");
+        $this->pulls[trim($this->git('rev-parse', 'HEAD'))] = $pull;
     }
 
     private function write(string $file, string $content): void

@@ -156,15 +156,17 @@ class GitRunner
     }
 
     /**
-     * The commit that last added each file under $directory in the history of HEAD, oldest first.
-     * A rename counts as adding the new name. Files deleted since are listed too.
+     * The commit on HEAD's first-parent history that last added each file under $directory, in
+     * the order they arrived. A file from a merged branch is added by the merge commit, so the
+     * order is merge order, not commit date. A rename counts as adding the new name. Files deleted
+     * since are listed too.
      *
      * @throws RuntimeException with git's own error, when $path is not a readable checkout
      * @return array<string, array{sha: string, subject: string}> by file path
      */
     public function addedBy(string $path, string $directory): array
     {
-        $log = $this->run($path, ['log', '--format=%x1e%H%x00%s%x00', '--name-only', '-z', '--diff-filter=A', '--no-renames', 'HEAD', '--', trim($directory, '/')]);
+        $log = $this->run($path, ['log', '--first-parent', '--diff-merges=first-parent', '--format=%x1e%H%x00%s%x00', '--name-only', '-z', '--diff-filter=A', '--no-renames', 'HEAD', '--', trim($directory, '/')]);
 
         $added = [];
         foreach (explode("\x1e", $log) as $record) {
