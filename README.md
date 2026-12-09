@@ -397,7 +397,7 @@ When it writes, `release:prep` finds the pull request that added each fragment:
 
 1. It takes the newest commit on the branch's first-parent history that added the file. For a
    branch merged with a merge commit, that is the merge. A fragment name used again after a
-   release deleted it is matched to its new pull request.
+   release deleted it is matched to its new pull request, or to none until it is committed.
 2. It asks GitHub which merged pull requests brought that commit in. When there are several, the
    one a commit subject ends with, as in `(#N)`, is used, otherwise the first. A subject alone is
    not trusted, as a backport or revert names another pull request.
@@ -412,7 +412,9 @@ added in the order of the table above.
 The report lists each fragment and its pull request, and the deleted fragments are listed with the
 changed files. Every pull request is found before any package is written, so a failed lookup
 changes nothing. Finding the commits needs the full history, so a shallow clone with fragments
-fails.
+fails. A fragment that cannot be deleted fails its package, and leaves its `CHANGELOG.md`, alias
+and fragments as they were, so the next run does not release it twice. Fragments are deleted, so
+a `.changelog` directory or fragment that links outside the checkout is an error.
 `--dry-run` reads no history and asks GitHub nothing, so it works in a shallow clone.
 
 ### Tag order and constraint warnings

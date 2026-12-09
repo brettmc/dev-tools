@@ -27,6 +27,8 @@ class ReleasePrepFragmentsTest extends TestCase
     private string $dir;
     /** @var array<string, int> the pull request that merged each squashed commit */
     private array $pulls = [];
+    /** @var list<string> directories outside the checkout, removed after each test */
+    private array $cleanup = [];
     private CommandTester $tester;
 
     #[\Override]
@@ -52,7 +54,7 @@ class ReleasePrepFragmentsTest extends TestCase
     #[\Override]
     public function tearDown(): void
     {
-        (new Process(['rm', '-rf', $this->dir]))->mustRun();
+        (new Process(['rm', '-rf', $this->dir, ...$this->cleanup]))->mustRun();
     }
 
     public function test_fragments_from_branches_open_across_a_release_merge_cleanly_and_are_released(): void
@@ -89,6 +91,41 @@ class ReleasePrepFragmentsTest extends TestCase
         );
         $this->assertFileDoesNotExist($this->dir . '/src/SDK/.changelog/fix-a.md');
         $this->assertFileDoesNotExist($this->dir . '/src/SDK/.changelog/fix-b.md');
+    }
+
+    public function test_a_fragment_directory_linked_outside_the_checkout_is_refused(): void
+    {
+        $outside = $this->outside();
+        file_put_contents("{$outside}/fix.md", "### Fixed\n\n- A fix.\n");
+        symlink($outside, $this->dir . '/src/SDK/.changelog');
+        $changelog = (string) file_get_contents($this->dir . '/src/SDK/CHANGELOG.md');
+
+        $this->assertSame(Command::FAILURE, $this->prep());
+        $this->assertStringContainsString('src/SDK/.changelog resolves outside', $this->tester->getDisplay());
+        $this->assertFileExists("{$outside}/fix.md");
+        $this->assertSame($changelog, (string) file_get_contents($this->dir . '/src/SDK/CHANGELOG.md'));
+    }
+
+    public function test_a_fragment_linked_outside_the_checkout_is_refused(): void
+    {
+        $outside = $this->outside();
+        file_put_contents("{$outside}/secret.md", "### Fixed\n\n- A secret.\n");
+        mkdir($this->dir . '/src/SDK/.changelog');
+        symlink("{$outside}/secret.md", $this->dir . '/src/SDK/.changelog/fix.md');
+        $changelog = (string) file_get_contents($this->dir . '/src/SDK/CHANGELOG.md');
+
+        $this->assertSame(Command::FAILURE, $this->prep());
+        $this->assertStringContainsString('src/SDK/.changelog/fix.md resolves outside', $this->tester->getDisplay());
+        $this->assertSame($changelog, (string) file_get_contents($this->dir . '/src/SDK/CHANGELOG.md'));
+    }
+
+    private function outside(): string
+    {
+        $outside = "{$this->dir}-outside";
+        mkdir($outside);
+        $this->cleanup[] = $outside;
+
+        return $outside;
     }
 
     private function prep(): int

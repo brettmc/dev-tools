@@ -56,31 +56,45 @@ final class ChangelogLinks
     }
 
     /**
-     * The labels of the defined references in $text, outside code, in the order they appear.
+     * The labels of the defined references in $text, outside code, in the order they appear. A
+     * full reference `[text][label]` counts as its label, a collapsed one `[label][]` as its text.
      *
      * @return list<string>
      */
     public function references(string $text): array
     {
         $labels = [];
-        MarkdownText::outsideCode($text, function (string $run) use (&$labels): string {
-            preg_match_all(self::REFERENCE, $run, $m);
-            foreach ($m[1] as $label) {
-                isset($this->urls[strtolower($label)]) && $labels[] = $label;
-            }
-
-            return $run;
-        });
+        foreach ($this->links($text) as [$label, $destination]) {
+            $destination === null && isset($this->urls[strtolower($label)]) && $labels[] = $label;
+        }
 
         return array_values(array_unique($labels));
     }
 
     /**
-     * Whether $text, outside code, links to $url: by a reference defined as $url, or inline. A
-     * link's text may hold code, so code spans are blanked out rather than split on.
+     * Whether $text, outside code, links to $url: by a reference defined as $url, or inline.
      */
     public function linksTo(string $text, string $url): bool
     {
+        foreach ($this->links($text) as [$label, $destination]) {
+            if (($destination ?? $this->urls[strtolower($label)] ?? null) === $url) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Each link in $text outside code, as the label it references and its inline destination, one
+     * of which is null. A link's text may hold code, so code spans are blanked out rather than
+     * split on.
+     *
+     * @return list<array{0: string, 1: ?string}>
+     */
+    private function links(string $text): array
+    {
+        $found = [];
         $fences = new CodeFences();
         foreach (explode("\n", $text) as $index => $line) {
             if ($fences->read($line, $index + 1)) {
@@ -89,14 +103,11 @@ final class ChangelogLinks
             preg_match_all(self::LINK, (string) preg_replace(self::CODE_OR_ESCAPE, "\0", $line), $links, PREG_SET_ORDER | PREG_UNMATCHED_AS_NULL);
             foreach ($links as $link) {
                 $label = $link['label'] ?? '';
-                $label = $label === '' ? (string) $link['text'] : $label;
-                if (($link['angled'] ?? $link['destination'] ?? $this->urls[strtolower($label)] ?? null) === $url) {
-                    return true;
-                }
+                $found[] = [$label === '' ? (string) $link['text'] : $label, $link['angled'] ?? $link['destination']];
             }
         }
 
-        return false;
+        return $found;
     }
 
     /**

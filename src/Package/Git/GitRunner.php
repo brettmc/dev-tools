@@ -158,31 +158,34 @@ class GitRunner
     /**
      * The commit on HEAD's first-parent history that last added each file under $directory, in
      * the order they arrived. A file from a merged branch is added by the merge commit, so the
-     * order is merge order, not commit date. A rename counts as adding the new name. Files deleted
-     * since are listed too.
+     * order is merge order, not commit date. A rename counts as adding the new name. A file deleted
+     * since is left out, so a new one of the same name is not taken for it.
      *
      * @throws RuntimeException with git's own error, when $path is not a readable checkout
      * @return array<string, array{sha: string, subject: string}> by file path
      */
     public function addedBy(string $path, string $directory): array
     {
-        $log = $this->run($path, ['log', '--first-parent', '--diff-merges=first-parent', '--format=%x1e%H%x00%s%x00', '--name-only', '-z', '--diff-filter=A', '--no-renames', 'HEAD', '--', trim($directory, '/')]);
+        $log = $this->run($path, ['log', '--first-parent', '--diff-merges=first-parent', '--format=%x1e%H%x00%s%x00', '--name-status', '-z', '--diff-filter=AD', '--no-renames', 'HEAD', '--', trim($directory, '/')]);
 
-        $added = [];
+        /** @var array<string, array{sha: string, subject: string}|null> $newest null when deleted */
+        $newest = [];
         foreach (explode("\x1e", $log) as $record) {
             if ($record === '') {
                 continue;
             }
             [$sha, $subject, $files] = array_pad(explode("\0", $record, 3), 3, '');
-            foreach (explode("\0", $files) as $file) {
-                $file = ltrim($file, "\n");
-                if ($file !== '') {
-                    $added[$file] ??= ['sha' => $sha, 'subject' => $subject];
+            //each file is its status and its path, after the format's own NUL and a newline
+            $fields = explode("\0", ltrim($files, "\0\n"));
+            for ($i = 0; $i + 1 < count($fields); $i += 2) {
+                $file = $fields[$i + 1];
+                if (!array_key_exists($file, $newest)) {
+                    $newest[$file] = $fields[$i] === 'A' ? ['sha' => $sha, 'subject' => $subject] : null;
                 }
             }
         }
 
-        return array_reverse($added, true);
+        return array_reverse(array_filter($newest, static fn (?array $commit): bool => $commit !== null), true);
     }
 
     /**

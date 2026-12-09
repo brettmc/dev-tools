@@ -562,9 +562,9 @@ class ReleasePrepCommand extends AbstractReleaseCommand
 
             return;
         }
-        $fragments = $this->read_fragments($entry, dirname($file) . '/' . self::FRAGMENT_DIR, $prefix);
+        $fragments = $this->read_fragments($entry, $path, $prefix);
         if ($fragments === null) {
-            $entry->reason = 'error, a changelog fragment does not parse';
+            $entry->reason = 'error, cannot read the changelog fragments';
 
             return;
         }
@@ -634,27 +634,50 @@ class ReleasePrepCommand extends AbstractReleaseCommand
 
     /**
      * Every *.md file in $directory is a fragment, so one with a typo in its name is not left out.
-     * Anything else that is not hidden gets a warning, as it will not be released.
+     * Anything else that is not hidden gets a warning, as it will not be released. Fragments are
+     * deleted once released, so neither the directory nor a fragment may link out of $path.
      *
      * @return array<string, Fragment>|null by path relative to the checkout, in name order, or null
-     *         when one does not parse, having said why
+     *         when one cannot be read or does not parse, having said why
      */
-    private function read_fragments(PrepEntry $entry, string $directory, string $prefix): ?array
+    private function read_fragments(PrepEntry $entry, string $path, string $prefix): ?array
     {
+        $directory = Path::contained($path, $prefix, self::FRAGMENT_DIR);
+        if ($directory === null) {
+            $this->output->writeln("<error>[{$entry->label()}] {$prefix}/" . self::FRAGMENT_DIR . " resolves outside {$path}, refusing to read it</error>");
+            $this->failures++;
+
+            return null;
+        }
         if (!is_dir($directory)) {
             return [];
         }
+        $listing = @scandir($directory);
+        if ($listing === false) {
+            $this->output->writeln("<error>[{$entry->label()}] could not read {$prefix}/" . self::FRAGMENT_DIR . '</error>');
+            $this->failures++;
+
+            return null;
+        }
         $names = [];
-        foreach (scandir($directory) ?: [] as $name) {
+        $parsed = true;
+        foreach ($listing as $name) {
+            $relative = "{$prefix}/" . self::FRAGMENT_DIR . "/{$name}";
             if (str_ends_with($name, '.md') && is_file("{$directory}/{$name}")) {
+                if (Path::contained($path, $prefix, self::FRAGMENT_DIR . "/{$name}") === null) {
+                    $this->output->writeln("<error>[{$entry->label()}] {$relative} resolves outside {$path}, refusing to read it</error>");
+                    $this->failures++;
+                    $parsed = false;
+
+                    continue;
+                }
                 $names[] = $name;
             } elseif (!str_starts_with($name, '.')) {
-                $entry->warnings[] = "{$prefix}/" . self::FRAGMENT_DIR . "/{$name} is not a fragment, as only *.md files are read";
+                $entry->warnings[] = "{$relative} is not a fragment, as only *.md files are read";
             }
         }
 
         $fragments = [];
-        $parsed = true;
         foreach ($names as $name) {
             $relative = "{$prefix}/" . self::FRAGMENT_DIR . "/{$name}";
 
@@ -847,12 +870,17 @@ class ReleasePrepCommand extends AbstractReleaseCommand
         return $answer;
     }
 
+    /**
+     * A fragment left behind would be released again by the next run, so when one cannot be
+     * deleted the changelog and the fragments deleted before it are put back as they were.
+     */
     private function write(PrepEntry $entry, string $date): bool
     {
         $file = (string) $entry->file;
 
         try {
-            $changelog = (string) file_get_contents($file);
+            $original = (string) file_get_contents($file);
+            $changelog = $original;
             if ($entry->pulls !== []) {
                 $changelog = $this->writer->add($changelog, $entry->pulls, $this->upstream);
             }
@@ -870,11 +898,21 @@ class ReleasePrepCommand extends AbstractReleaseCommand
             return false;
         }
         $this->output->isVerbose() && $this->output->writeln("[{$entry->label()}] wrote {$file}");
+        $deleted = [];
         foreach (array_keys($entry->fragments) as $fragment) {
-            if (!@unlink("{$this->path}/{$fragment}")) {
-                $this->output->writeln("<error>[{$entry->label()}] could not delete {$fragment}, which {$file} now has</error>");
+            $path = "{$this->path}/{$fragment}";
+            $content = (string) file_get_contents($path);
+            if (!@unlink($path)) {
+                $this->output->writeln("<error>[{$entry->label()}] could not delete {$fragment}, so {$file} is left as it was</error>");
                 $this->failures++;
+                file_put_contents($file, $original);
+                foreach ($deleted as $restore => $text) {
+                    file_put_contents($restore, $text);
+                }
+
+                return false;
             }
+            $deleted[$path] = $content;
         }
 
         return true;

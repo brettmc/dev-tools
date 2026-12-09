@@ -117,6 +117,14 @@ MD;
         $this->assertSame(['#12'], (new ChangelogLinks(self::CHANGELOG))->references('\[#14] and \\\\[#12]'));
     }
 
+    public function test_references_include_full_and_collapsed_references(): void
+    {
+        $links = new ChangelogLinks(self::CHANGELOG);
+
+        $this->assertSame(['#12', '#14'], $links->references('[the PR][#12], [#14][] and [#13](https://example.com)'));
+        $this->assertSame(['#13'], $links->references('[#12][#13]'));
+    }
+
     public function test_link_resolves_one_label(): void
     {
         $links = new ChangelogLinks(self::CHANGELOG);

@@ -152,6 +152,13 @@ class UnreleasedWriterTest extends TestCase
         yield 'linked to another pull request' => ['- A bug, as in [#9](https://github.com/open-telemetry/opentelemetry-php/pull/9).', '- A bug, as in [#9](https://github.com/open-telemetry/opentelemetry-php/pull/9) ([#12]).'];
     }
 
+    public function test_a_full_or_collapsed_reference_gets_its_definition(): void
+    {
+        $result = $this->add("## Unreleased\n\n" . self::RELEASED, [["### Fixed\n\n- A bug ([#12][]).\n- Another, in [the PR][#12].\n", 12]]);
+
+        $this->assertSame("## Unreleased\n\n### Fixed\n\n- A bug ([#12][]).\n- Another, in [the PR][#12].\n\n" . self::RELEASED . $this->definition(12), $result);
+    }
+
     public function test_no_link_without_a_pull_request(): void
     {
         $result = $this->add("## Unreleased\n\n" . self::RELEASED . self::DEFINITION_1, [["### Fixed\n\n- A bug.\n", null]]);

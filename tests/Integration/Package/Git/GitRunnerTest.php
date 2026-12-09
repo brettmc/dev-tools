@@ -225,7 +225,22 @@ class GitRunnerTest extends TestCase
 
         $this->assertSame(['sha' => $readded, 'subject' => 'Add a again (#12)'], $added['src/API/.changelog/a.md']);
         $this->assertSame(['sha' => $renamed, 'subject' => 'Rename b (#13)'], $added['src/API/.changelog/c.md']);
-        $this->assertSame(['src/API/.changelog/b.md', 'src/API/.changelog/a.md', 'src/API/.changelog/c.md'], array_keys($added));
+        $this->assertSame(['src/API/.changelog/a.md', 'src/API/.changelog/c.md'], array_keys($added));
+    }
+
+    public function test_added_by_leaves_out_a_file_deleted_since(): void
+    {
+        $this->commit();
+        $this->commitFile('src/API/.changelog/a.md', 'Add a (#10)', '2026-01-01T00:00:00Z');
+        $this->git('rm', '--quiet', 'src/API/.changelog/a.md');
+        $this->git('-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'Release');
+        $b = $this->commitFile('src/API/.changelog/b.md', 'Add b (#11)', '2026-01-02T00:00:00Z');
+        file_put_contents($this->dir . '/src/API/.changelog/a.md', '- Uncommitted.');
+
+        $this->assertSame(
+            ['src/API/.changelog/b.md' => ['sha' => $b, 'subject' => 'Add b (#11)']],
+            (new GitRunner())->addedBy($this->dir, 'src/API/.changelog'),
+        );
     }
 
     public function test_added_by_is_in_the_order_files_reached_the_branch_not_commit_order(): void

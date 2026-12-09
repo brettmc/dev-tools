@@ -326,6 +326,17 @@ class ReleasePrepCommandTest extends TestCase
         $this->assertTrue($this->hasFragment('src/API', 'bad.md'));
     }
 
+    public function test_a_fragment_directory_that_cannot_be_read_fails(): void
+    {
+        $this->monorepo(['src/API' => ['api', self::FIXED]]);
+        $this->fragment('src/API', 'feature.md', "### Added\n\n- A feature.\n");
+        chmod($this->root->url() . '/src/API/.changelog', 0o000);
+
+        $this->assertSame(Command::FAILURE, $this->prep([], ['interactive' => false]));
+        $this->assertStringContainsString('could not read src/API/.changelog', $this->tester->getDisplay());
+        $this->assertSame(self::FIXED, $this->changelog('src/API'));
+    }
+
     public function test_fragments_in_a_package_without_a_changelog_fail(): void
     {
         $this->monorepo(['src/API' => ['api', null]]);
@@ -443,14 +454,30 @@ class ReleasePrepCommandTest extends TestCase
         $this->assertSame(self::FIXED, $this->changelog('src/SDK'));
     }
 
-    public function test_a_fragment_that_cannot_be_deleted_fails(): void
+    public function test_a_fragment_that_cannot_be_deleted_fails_and_leaves_its_package_as_it_was(): void
     {
         $this->monorepo(['src/API' => ['api', self::FIXED]]);
+        $this->alias('src/API', 'open-telemetry/api', '1.10.x-dev');
         $this->fragment('src/API', 'fix.md', "### Fixed\n\n- A fix.\n");
         chmod($this->root->url() . '/src/API/.changelog', 0o555);
 
         $this->assertSame(Command::FAILURE, $this->prep([], ['interactive' => false]));
         $this->assertStringContainsString('could not delete src/API/.changelog/fix.md', $this->tester->getDisplay());
+        $this->assertSame(self::FIXED, $this->changelog('src/API'));
+        $this->assertSame('1.10.x-dev', $this->branchAlias('src/API'));
+        $this->assertTrue($this->hasFragment('src/API', 'fix.md'));
+    }
+
+    public function test_a_changelog_that_cannot_be_written_keeps_its_fragments(): void
+    {
+        $this->monorepo(['src/API' => ['api', self::FIXED]]);
+        $this->fragment('src/API', 'fix.md', "### Fixed\n\n- A fix.\n");
+        chmod($this->root->url() . '/src/API/CHANGELOG.md', 0o444);
+
+        $this->assertSame(Command::FAILURE, $this->prep([], ['interactive' => false]));
+        $this->assertStringContainsString('could not write', $this->tester->getDisplay());
+        $this->assertSame(self::FIXED, $this->changelog('src/API'));
+        $this->assertTrue($this->hasFragment('src/API', 'fix.md'));
     }
 
     public function test_a_shallow_clone_without_fragments_is_prepared(): void
