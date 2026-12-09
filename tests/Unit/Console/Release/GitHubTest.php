@@ -535,6 +535,34 @@ class GitHubTest extends TestCase
         $this->assertSame(['message' => "Title\n\nBuilt-On: p1", 'parents' => ['p1']], $this->github->commitSummary('o/r', 'abc'));
     }
 
+    public function test_commit_pull_requests_are_the_merged_ones(): void
+    {
+        $this->respond(self::API . '/commits/abc/pulls', [
+            ['number' => 12, 'merged_at' => '2026-12-01T00:00:00Z'],
+            ['number' => 13, 'merged_at' => null],
+            ['number' => 9, 'merged_at' => '2026-11-01T00:00:00Z'],
+        ]);
+
+        $this->assertSame([12, 9], $this->github->commitPullRequests('o/r', 'abc'));
+    }
+
+    public function test_a_commit_pushed_straight_to_a_branch_has_no_pull_requests(): void
+    {
+        $this->respond(self::API . '/commits/abc/pulls', []);
+
+        $this->assertSame([], $this->github->commitPullRequests('o/r', 'abc'));
+    }
+
+    public function test_commit_pull_requests_of_a_commit_github_does_not_have_fail(): void
+    {
+        $this->respond(self::API . '/commits/abc/pulls', ['message' => 'No commit found for SHA: abc'], 422);
+
+        $this->expectException(GitHubException::class);
+        $this->expectExceptionMessage('No commit found for SHA: abc');
+
+        $this->github->commitPullRequests('o/r', 'abc');
+    }
+
     /**
      * @param array<string, string> $headers
      */

@@ -156,6 +156,34 @@ class GitRunner
     }
 
     /**
+     * The commit that last added each file under $directory in the history of HEAD, oldest first.
+     * A rename counts as adding the new name. Files deleted since are listed too.
+     *
+     * @throws RuntimeException with git's own error, when $path is not a readable checkout
+     * @return array<string, array{sha: string, subject: string}> by file path
+     */
+    public function addedBy(string $path, string $directory): array
+    {
+        $log = $this->run($path, ['log', '--format=%x1e%H%x00%s%x00', '--name-only', '-z', '--diff-filter=A', '--no-renames', 'HEAD', '--', trim($directory, '/')]);
+
+        $added = [];
+        foreach (explode("\x1e", $log) as $record) {
+            if ($record === '') {
+                continue;
+            }
+            [$sha, $subject, $files] = array_pad(explode("\0", $record, 3), 3, '');
+            foreach (explode("\0", $files) as $file) {
+                $file = ltrim($file, "\n");
+                if ($file !== '') {
+                    $added[$file] ??= ['sha' => $sha, 'subject' => $subject];
+                }
+            }
+        }
+
+        return array_reverse($added, true);
+    }
+
+    /**
      * The files that differ between $revisions, as `git diff --name-only` lists them. One revision
      * compares it with the working tree, so uncommitted changes to tracked files are included.
      *

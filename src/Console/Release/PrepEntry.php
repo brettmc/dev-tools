@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenTelemetry\DevTools\Console\Release;
 
 use OpenTelemetry\DevTools\Package\Changelog\ChangelogLinks;
+use OpenTelemetry\DevTools\Package\Changelog\Fragment;
 use OpenTelemetry\DevTools\Package\Changelog\UnreleasedChanges;
 
 /**
@@ -17,6 +18,8 @@ class PrepEntry
     public ?UnreleasedChanges $changes = null;
     /** the link definitions of its CHANGELOG.md, to resolve references in $changes */
     public ?ChangelogLinks $links = null;
+    /** @var array<string, Fragment> its changelog fragments, in name order, by path relative to the checkout */
+    public array $fragments = [];
     /** the package name, from its composer.json */
     public string $package = '';
     /** @var array<string, mixed> its decoded composer.json, empty when there is none */

@@ -14,6 +14,8 @@ use OpenTelemetry\DevTools\Package\Changelog\ChangelogLinks;
 use OpenTelemetry\DevTools\Package\Changelog\ChangelogParser;
 use OpenTelemetry\DevTools\Package\Changelog\ChangelogRewriter;
 use OpenTelemetry\DevTools\Package\Changelog\ChangelogSection;
+use OpenTelemetry\DevTools\Package\Changelog\Fragment;
+use OpenTelemetry\DevTools\Package\Changelog\UnreleasedWriter;
 use OpenTelemetry\DevTools\Package\Changelog\VersionSourceResolver;
 use OpenTelemetry\DevTools\Package\Changelog\VersionSuggester;
 use OpenTelemetry\DevTools\Package\Composer\BranchAliasStatus;
@@ -44,6 +46,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 class ReleasePrepCommand extends AbstractReleaseCommand
 {
     private const CHANGELOG_FILE = 'CHANGELOG.md';
+    private const FRAGMENT_DIR = '.changelog';
     private const VERSION_PATTERN = '/^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/';
     private const SKIP = 'skip';
 
@@ -51,6 +54,7 @@ class ReleasePrepCommand extends AbstractReleaseCommand
 
     private ChangelogParser $changelogParser;
     private ChangelogRewriter $rewriter;
+    private UnreleasedWriter $writer;
     private VersionSuggester $suggester;
     private VersionSourceResolver $versionSources;
     private ReleaseOrderChecker $orderChecker;
@@ -76,6 +80,7 @@ class ReleasePrepCommand extends AbstractReleaseCommand
         parent::__construct($github);
         $this->changelogParser = new ChangelogParser();
         $this->rewriter = new ChangelogRewriter();
+        $this->writer = new UnreleasedWriter();
         $this->suggester = new VersionSuggester();
         $this->versionSources = new VersionSourceResolver();
         $this->orderChecker = new ReleaseOrderChecker();
@@ -256,6 +261,7 @@ class ReleasePrepCommand extends AbstractReleaseCommand
                     continue;
                 }
                 $written[] = $entry->repository->upstream->path . '/' . self::CHANGELOG_FILE;
+                array_push($written, ...array_keys($entry->fragments));
             }
             $alias = $this->update_alias($entry, $path, $dryRun);
             if ($alias !== null) {
@@ -551,7 +557,20 @@ class ReleasePrepCommand extends AbstractReleaseCommand
 
             return;
         }
+        $fragments = $this->read_fragments($entry, dirname($file) . '/' . self::FRAGMENT_DIR, $prefix);
+        if ($fragments === null) {
+            $entry->reason = 'error, a changelog fragment does not parse';
+
+            return;
+        }
         if (!is_file($file)) {
+            if ($fragments !== []) {
+                $this->output->writeln("<error>[{$entry->label()}] {$prefix}/" . self::FRAGMENT_DIR . ' has fragments but no ' . self::CHANGELOG_FILE . ' to release them in</error>');
+                $this->failures++;
+                $entry->reason = 'error, fragments but no CHANGELOG.md';
+
+                return;
+            }
             $entry->reason = 'skipped, no CHANGELOG.md';
 
             return;
@@ -568,6 +587,10 @@ class ReleasePrepCommand extends AbstractReleaseCommand
 
             return;
         }
+        foreach ($fragments as $fragment) {
+            $entry->changes = $entry->changes->with($fragment->changes);
+        }
+        $entry->fragments = $fragments;
         $entry->file = $file;
 
         $latest = $this->get_latest_release($repository)?->version;
@@ -602,6 +625,88 @@ class ReleasePrepCommand extends AbstractReleaseCommand
         $entry->warnings = $suggestion->warnings;
         $entry->version = $suggestion->version;
         $entry->undecided = $suggestion->undecided;
+    }
+
+    /**
+     * Every *.md file in $directory is a fragment, so one with a typo in its name is not left out.
+     *
+     * @return array<string, Fragment>|null by path relative to the checkout, in name order, or null
+     *         when one does not parse, having said why
+     */
+    private function read_fragments(PrepEntry $entry, string $directory, string $prefix): ?array
+    {
+        if (!is_dir($directory)) {
+            return [];
+        }
+        $names = array_filter(
+            scandir($directory) ?: [],
+            static fn (string $name): bool => str_ends_with($name, '.md') && is_file("{$directory}/{$name}"),
+        );
+
+        $fragments = [];
+        $parsed = true;
+        foreach ($names as $name) {
+            $relative = "{$prefix}/" . self::FRAGMENT_DIR . "/{$name}";
+
+            try {
+                $fragments[$relative] = $this->changelogParser->parseFragment((string) file_get_contents("{$directory}/{$name}"));
+            } catch (ChangelogException $e) {
+                $this->output->writeln("<error>[{$entry->label()}] {$relative}: {$e->getMessage()}</error>");
+                $this->failures++;
+                $parsed = false;
+            }
+        }
+
+        return $parsed ? $fragments : null;
+    }
+
+    /**
+     * The fragments of $entry in the order their pull requests merged, each with the number of that
+     * pull request. A fragment not committed yet comes last, as it will merge last.
+     *
+     * @return list<array{0: Fragment, 1: ?int}>|null null when the pull requests cannot be found,
+     *         having said why
+     */
+    private function fragment_pulls(PrepEntry $entry): ?array
+    {
+        $directory = $entry->repository->upstream->path . '/' . self::FRAGMENT_DIR;
+        $ordered = [];
+        $lines = [];
+
+        try {
+            if ($this->git->isShallow($this->path)) {
+                $this->output->writeln("<error>[{$entry->label()}] {$this->path} is a shallow clone, so the pull requests that added its changelog fragments cannot be found. Fetch the full history with `git fetch --unshallow` and run release:prep again.</error>");
+                $this->failures++;
+
+                return null;
+            }
+            foreach ($this->git->addedBy($this->path, $directory) as $file => $commit) {
+                if (!isset($entry->fragments[$file])) {
+                    continue;
+                }
+                $number = preg_match('/\(#(\d+)\)$/', $commit['subject'], $matches) === 1
+                    ? (int) $matches[1]
+                    : $this->github->commitPullRequests($this->upstream, $commit['sha'])[0] ?? null;
+                $ordered[$file] = [$entry->fragments[$file], $number];
+                $lines[] = $number === null ? "{$file}: no pull request found, so no link" : "{$file}: #{$number}";
+            }
+        } catch (RuntimeException $e) {
+            $this->output->writeln("<error>[{$entry->label()}] cannot find the pull requests of the changelog fragments: {$e->getMessage()}</error>");
+            $this->failures++;
+
+            return null;
+        }
+        foreach ($entry->fragments as $file => $fragment) {
+            if (!isset($ordered[$file])) {
+                $ordered[$file] = [$fragment, null];
+                $lines[] = "{$file}: not committed, so no link";
+            }
+        }
+        foreach ($lines as $line) {
+            $this->changes('Changelog fragments', $line);
+        }
+
+        return array_values($ordered);
     }
 
     /**
@@ -713,7 +818,15 @@ class ReleasePrepCommand extends AbstractReleaseCommand
         $file = (string) $entry->file;
 
         try {
-            $updated = $this->rewriter->release((string) file_get_contents($file), (string) $entry->version, $date);
+            $changelog = (string) file_get_contents($file);
+            if ($entry->fragments !== []) {
+                $fragments = $this->fragment_pulls($entry);
+                if ($fragments === null) {
+                    return false;
+                }
+                $changelog = $this->writer->add($changelog, $fragments, $this->upstream);
+            }
+            $updated = $this->rewriter->release($changelog, (string) $entry->version, $date);
         } catch (ChangelogException $e) {
             $this->output->writeln("<error>[{$entry->label()}] {$e->getMessage()}</error>");
             $this->failures++;
@@ -727,6 +840,12 @@ class ReleasePrepCommand extends AbstractReleaseCommand
             return false;
         }
         $this->output->isVerbose() && $this->output->writeln("[{$entry->label()}] wrote {$file}");
+        foreach (array_keys($entry->fragments) as $fragment) {
+            if (!@unlink("{$this->path}/{$fragment}")) {
+                $this->output->writeln("<error>[{$entry->label()}] could not delete {$fragment}, which {$file} now has</error>");
+                $this->failures++;
+            }
+        }
 
         return true;
     }

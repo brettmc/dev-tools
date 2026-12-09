@@ -326,6 +326,25 @@ class GitHub
     }
 
     /**
+     * The numbers of the merged pull requests that brought $sha in. For a commit on the default
+     * branch, that is the one that introduced it.
+     *
+     * @return list<int>
+     */
+    public function commitPullRequests(string $repository, string $sha): array
+    {
+        $url = self::API . "{$repository}/commits/{$sha}/pulls";
+        $numbers = [];
+        foreach (self::list($this->expect('GET', $url, 200), $url) as $pull) {
+            if (self::object($pull, 'merged_at', $url) !== null) {
+                $numbers[] = self::int($pull, 'number', $url);
+            }
+        }
+
+        return $numbers;
+    }
+
+    /**
      * Create the label, unless it exists. A 422 is only fine when it says so: it is also what a
      * label that GitHub rejects gets.
      */

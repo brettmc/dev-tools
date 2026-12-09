@@ -190,6 +190,51 @@ class GitRunnerTest extends TestCase
         $this->assertSame([$sha], array_column((new GitRunner())->log($this->dir, 'HEAD', 'src/API/', null), 'sha'));
     }
 
+    public function test_added_by_is_the_commit_that_added_each_file_oldest_first(): void
+    {
+        $this->commit();
+        $first = $this->commitFile('src/API/.changelog/a b.md', 'Add a (#10)', '2026-01-01T00:00:00Z');
+        $this->commitFile('src/SDK/.changelog/c.md', 'Add c', '2026-01-02T00:00:00Z');
+        $second = $this->commitFile('src/API/.changelog/b.md', "Add b (#11)\n\nWith a body.", '2026-01-03T00:00:00Z');
+        file_put_contents($this->dir . '/src/API/.changelog/a b.md', 'changed');
+        $this->git('-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '--all', '-m', 'Edit a');
+        file_put_contents($this->dir . '/src/API/.changelog/untracked.md', '- New.');
+
+        $this->assertSame(
+            [
+                'src/API/.changelog/a b.md' => ['sha' => $first, 'subject' => 'Add a (#10)'],
+                'src/API/.changelog/b.md' => ['sha' => $second, 'subject' => 'Add b (#11)'],
+            ],
+            (new GitRunner())->addedBy($this->dir, 'src/API/.changelog/'),
+        );
+    }
+
+    public function test_added_by_takes_the_newest_add_and_a_rename_as_an_add(): void
+    {
+        $this->commit();
+        $this->commitFile('src/API/.changelog/a.md', 'Add a (#10)', '2026-01-01T00:00:00Z');
+        $this->commitFile('src/API/.changelog/b.md', 'Add b (#11)', '2026-01-02T00:00:00Z');
+        $this->git('rm', '--quiet', 'src/API/.changelog/a.md');
+        $this->git('-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'Release');
+        $readded = $this->commitFile('src/API/.changelog/a.md', 'Add a again (#12)', '2026-01-03T00:00:00Z');
+        $this->git('mv', 'src/API/.changelog/b.md', 'src/API/.changelog/c.md');
+        $this->git('-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'Rename b (#13)');
+        $renamed = trim($this->git('rev-parse', 'HEAD'));
+
+        $added = (new GitRunner())->addedBy($this->dir, 'src/API/.changelog');
+
+        $this->assertSame(['sha' => $readded, 'subject' => 'Add a again (#12)'], $added['src/API/.changelog/a.md']);
+        $this->assertSame(['sha' => $renamed, 'subject' => 'Rename b (#13)'], $added['src/API/.changelog/c.md']);
+        $this->assertSame(['src/API/.changelog/b.md', 'src/API/.changelog/a.md', 'src/API/.changelog/c.md'], array_keys($added));
+    }
+
+    public function test_added_by_of_a_directory_never_committed_is_empty(): void
+    {
+        $this->commit();
+
+        $this->assertSame([], (new GitRunner())->addedBy($this->dir, 'src/API/.changelog'));
+    }
+
     public function test_changed_files_are_listed_for_a_range(): void
     {
         $first = $this->commit();

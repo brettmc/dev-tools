@@ -28,6 +28,7 @@ PECL.
   - [Create a GitHub token](#create-a-github-token)
 - [Release a monorepo, step by step](#release-a-monorepo-step-by-step)
 - [Write changelog entries](#write-changelog-entries)
+  - [Write a changelog fragment](#write-a-changelog-fragment)
 - [Check changelogs in a pull request](#check-changelogs-in-a-pull-request)
   - [Run it in a pull request workflow](#run-it-in-a-pull-request-workflow)
   - [Run it before pushing](#run-it-before-pushing)
@@ -35,6 +36,7 @@ PECL.
 - [Prepare a release](#prepare-a-release)
   - [Start from an up-to-date checkout](#start-from-an-up-to-date-checkout)
   - [What release:prep changes](#what-releaseprep-changes)
+  - [Compile changelog fragments](#compile-changelog-fragments)
   - [Tag order and constraint warnings](#tag-order-and-constraint-warnings)
   - [Packages versioned from a file](#packages-versioned-from-a-file)
   - [Read the suggestions as JSON](#read-the-suggestions-as-json)
@@ -180,6 +182,27 @@ its entries use.
 Anything else under Unreleased is an error naming its line, rather than being left out of the
 release: an unknown heading, a `*` bullet, an entry before the first section, a paragraph, a code
 block that is not closed, or a second `## Unreleased`.
+
+### Write a changelog fragment
+
+Pull requests that all edit `## Unreleased` conflict with each other, and a rebase can move an entry
+into a released section without a conflict. A fragment avoids both. Each pull request adds its own
+file to the package's `.changelog/` directory, and only `release:prep` writes `CHANGELOG.md`.
+
+A fragment holds what would go under `## Unreleased`, without the pull request link, as
+`release:prep` adds it. Name it after the branch, so two pull requests don't pick the same name:
+
+```markdown
+### Fixed
+
+- Spans are no longer dropped at shutdown.
+```
+
+Every `*.md` file in `.changelog/` is a fragment. The rules are those of Unreleased, held more
+strictly: each section at most once and not empty, at least one entry, and no link definitions.
+A fragment that breaks them fails `release:prep`, naming the file and line.
+
+`changelog:check` does not read fragments yet.
 
 ## Check changelogs in a pull request
 
@@ -331,6 +354,8 @@ git rebase FETCH_HEAD
 
 For each package released, it:
 
+- writes its [changelog fragments](#write-a-changelog-fragment) into `## Unreleased` and deletes
+  them, as described [below](#compile-changelog-fragments)
 - renames `## Unreleased` to `## X.Y.Z - YYYY-MM-DD`, and adds an empty `## Unreleased` above it
 - moves its `dev-main` branch alias to the new version's line, such as `1.10.x-dev` to `1.11.x-dev`,
   unless the alias already covers it (`1.x-dev` covers 1.11.0)
@@ -344,8 +369,32 @@ its `replace` entry, so that is the version a `#[PackageDependency]` is checked 
 Entries with no split are left alone. Only the values are rewritten, so the rest of each file is
 untouched. A checkout with no root `composer.json` has no `replace` to update.
 
-A skipped package keeps its changelog and alias, and is reported as "skipped by --set".
+A skipped package keeps its changelog, fragments and alias, and is reported as "skipped by --set".
 `--dry-run` reports every change without writing it.
+
+### Compile changelog fragments
+
+A package's fragments count towards its suggested version, as if their entries were already under
+Unreleased. A package with fragments but no `CHANGELOG.md` is an error, as they would never be
+released.
+
+When it writes, `release:prep` finds the pull request that added each fragment:
+
+1. It takes the newest commit that added the file. A fragment name used again after a release
+   deleted it is matched to its new pull request.
+2. A commit subject ending in `(#N)`, as GitHub writes for a squash merge, gives the number.
+3. Otherwise it asks GitHub which merged pull request brought that commit in.
+4. A fragment with no pull request, or not committed yet, is written without a link.
+
+Each entry gets a link before its final full stop, so `- A fix.` becomes `- A fix ([#12]).`, and
+`CHANGELOG.md` gets the matching `[#12]: https://...` definition. An entry that already links to its
+pull request is left as it is. Entries go in after those already under Unreleased, in the order
+their pull requests merged, with uncommitted fragments last. A section missing from Unreleased is
+added in the order of the table above.
+
+The report lists each fragment and its pull request, and the deleted fragments are listed with the
+changed files. Finding the commits needs the full history, so a shallow clone with fragments fails.
+`--dry-run` reads no history and asks GitHub nothing, so it works in a shallow clone.
 
 ### Tag order and constraint warnings
 

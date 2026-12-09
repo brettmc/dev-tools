@@ -37,6 +37,19 @@ final class UnreleasedChanges
         return $all;
     }
 
+    /**
+     * The entries of this and $other, this one's first in each section.
+     */
+    public function with(self $other): self
+    {
+        $entries = $this->entries;
+        foreach ($other->entries as $section => $list) {
+            $entries[$section] = [...$entries[$section] ?? [], ...$list];
+        }
+
+        return new self($entries);
+    }
+
     public function isEmpty(): bool
     {
         return $this->entries === [];
