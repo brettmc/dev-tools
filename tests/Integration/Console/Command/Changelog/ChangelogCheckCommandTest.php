@@ -18,6 +18,8 @@ class ChangelogCheckCommandTest extends TestCase
     private const CHANGELOG = "# Changelog\n\n## Unreleased\n\n### Added\n\n- A new thing.\n";
     private const DEFINITION_12 = "[#12]: https://github.com/open-telemetry/opentelemetry-php/pull/12\n";
     private const RELEASED = "# Changelog\n\n## Unreleased\n\n### Added\n\n- A new thing.\n\n## 1.0.0 - 2026-01-31\n\n### Fixed\n\n- An old fix.\n";
+    private const FRAGMENT = "### Fixed\n\n- A fix.\n";
+    private const EXPORT_IGNORE = "/tests export-ignore\n/.changelog export-ignore\n";
 
     private string $dir;
     private string|false $githubActions;
@@ -48,6 +50,8 @@ class ChangelogCheckCommandTest extends TestCase
         }
         $this->write('src/API/CHANGELOG.md', self::CHANGELOG);
         $this->write('src/SDK/CHANGELOG.md', self::CHANGELOG);
+        $this->write('src/API/.gitattributes', self::EXPORT_IGNORE);
+        $this->write('src/SDK/.gitattributes', self::EXPORT_IGNORE);
         $this->git('init', '--quiet');
         $this->commit('Initial');
     }
@@ -66,7 +70,7 @@ class ChangelogCheckCommandTest extends TestCase
 
         $this->assertSame(Command::FAILURE, $this->check('HEAD^1', 'HEAD'));
         $this->assertMatchesRegularExpression('/^  src\/API +changed, CHANGELOG.md not updated$/m', $this->display());
-        $this->assertStringContainsString('Add an entry under Unreleased', $this->display());
+        $this->assertStringContainsString("\nAdd a fragment in .changelog/ to each package not updated, if the change affects users.\n", $this->display());
         $this->assertStringContainsString('skip-changelog', $this->display());
         $this->assertStringNotContainsString('src/SDK', $this->display());
     }
@@ -79,7 +83,215 @@ class ChangelogCheckCommandTest extends TestCase
 
         $this->assertSame(Command::SUCCESS, $this->check('HEAD^1', 'HEAD'));
         $this->assertMatchesRegularExpression('/^  src\/API +changed, CHANGELOG.md updated$/m', $this->display());
-        $this->assertStringNotContainsString('Add an entry', $this->display());
+        $this->assertStringNotContainsString('Add a fragment', $this->display());
+    }
+
+    public function test_source_changed_with_a_new_fragment_passes(): void
+    {
+        $this->write('src/API/a.php', '<?php // changed');
+        $this->write('src/API/.changelog/fix.md', self::FRAGMENT);
+        $this->commit('Change API');
+
+        $this->assertSame(Command::SUCCESS, $this->check('HEAD^1', 'HEAD'));
+        $this->assertMatchesRegularExpression('/^  src\/API +changed, fragment updated$/m', $this->display());
+    }
+
+    public function test_source_changed_with_a_deleted_fragment_passes(): void
+    {
+        $this->write('src/API/.changelog/fix.md', self::FRAGMENT);
+        $this->commit('Fix API');
+        $this->write('src/API/a.php', '<?php // released');
+        $this->git('rm', '--quiet', 'src/API/.changelog/fix.md');
+        $this->commit('Release API');
+
+        $this->assertSame(Command::SUCCESS, $this->check('HEAD^1', 'HEAD'));
+        $this->assertMatchesRegularExpression('/^  src\/API +changed, fragment updated$/m', $this->display());
+    }
+
+    public function test_fragment_alone_passes(): void
+    {
+        $this->write('src/API/.changelog/fix.md', self::FRAGMENT);
+        $this->commit('Note API');
+
+        $this->assertSame(Command::SUCCESS, $this->check('HEAD^1', 'HEAD'));
+        $this->assertMatchesRegularExpression('/^  src\/API +fragment updated$/m', $this->display());
+    }
+
+    public function test_fragment_that_does_not_parse_fails_naming_its_line(): void
+    {
+        $this->write('src/API/a.php', '<?php // changed');
+        $this->write('src/API/.changelog/fix.md', "### Fixed\n\n- A fix.\n\n### Mended\n\n- Another.\n");
+        $this->commit('Change API');
+        putenv('GITHUB_ACTIONS=true');
+
+        $this->assertSame(Command::FAILURE, $this->check('HEAD^1', 'HEAD'));
+        $this->assertStringContainsString('src/API/.changelog/fix.md: line 5: Unknown section "Mended"', $this->display());
+        $this->assertStringContainsString('expected one of: Breaking changes, Added', $this->display());
+        $this->assertStringContainsString("\n::error file=src/API/.changelog/fix.md,line=5::line 5: Unknown section", $this->display());
+    }
+
+    public function test_fragment_is_read_at_the_last_revision_of_a_range(): void
+    {
+        $this->write('src/API/.changelog/fix.md', self::FRAGMENT);
+        $this->commit('Note API');
+        $this->write('src/API/.changelog/fix.md', "* Not a fragment.\n");
+
+        $this->assertSame(Command::SUCCESS, $this->check('HEAD^1', 'HEAD'));
+    }
+
+    public function test_unchanged_fragment_is_not_parsed_for_a_range(): void
+    {
+        $this->write('src/API/.changelog/broken.md', "* Not a fragment.\n");
+        $this->commit('Break API');
+        $this->write('src/API/.changelog/fix.md', self::FRAGMENT);
+        $this->commit('Note API');
+
+        $this->assertSame(Command::SUCCESS, $this->check('HEAD^1', 'HEAD'));
+        $this->assertStringNotContainsString('broken.md', $this->display());
+    }
+
+    public function test_without_a_range_every_fragment_is_parsed(): void
+    {
+        $this->write('src/SDK/.changelog/broken.md', "* Not a fragment.\n");
+        $this->commit('Break SDK');
+        $this->git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+        $this->write('src/API/.changelog/new.md', "### Fixed\n");
+
+        $this->assertSame(Command::FAILURE, $this->check());
+        $this->assertStringContainsString('src/SDK/.changelog/broken.md: line 1:', $this->display());
+        $this->assertStringContainsString('src/API/.changelog/new.md: ', $this->display());
+    }
+
+    public function test_other_files_in_the_fragment_directory_are_not_fragments(): void
+    {
+        $this->write('src/API/a.php', '<?php // changed');
+        $this->write('src/API/.changelog/fix.MD', self::FRAGMENT);
+        $this->write('src/API/.changelog/notes/fix.md', self::FRAGMENT);
+        $this->write('src/API/.changelog/.gitkeep', '');
+        $this->commit('Change API');
+        putenv('GITHUB_ACTIONS=true');
+
+        $this->assertSame(Command::FAILURE, $this->check('HEAD^1', 'HEAD'));
+        $this->assertMatchesRegularExpression('/^  src\/API +changed, CHANGELOG.md not updated$/m', $this->display());
+        $this->assertStringContainsString("\nsrc/API/.changelog/fix.MD: not a fragment, as only .changelog/*.md files are read\n", $this->display());
+        $this->assertStringContainsString("\n::warning file=src/API/.changelog/notes/fix.md::not a fragment, as only .changelog/*.md files are read\n", $this->display());
+        $this->assertStringNotContainsString('.gitkeep', $this->display());
+    }
+
+    public function test_new_entry_under_unreleased_passes_suggesting_a_fragment(): void
+    {
+        $this->write('src/API/a.php', '<?php // changed');
+        $this->write('src/API/CHANGELOG.md', self::CHANGELOG . "- Another.\n");
+        $this->commit('Change API');
+        putenv('GITHUB_ACTIONS=true');
+
+        $this->assertSame(Command::SUCCESS, $this->check('HEAD^1', 'HEAD'));
+        $this->assertStringContainsString(
+            "\nsrc/API/CHANGELOG.md: new entries under Unreleased can conflict with other pull requests. Add them as a fragment in src/API/.changelog/ instead\n",
+            $this->display(),
+        );
+        $this->assertStringContainsString("\n::warning file=src/API/CHANGELOG.md::new entries under Unreleased", $this->display());
+    }
+
+    public function test_release_that_empties_unreleased_does_not_suggest_a_fragment(): void
+    {
+        $this->write('src/API/CHANGELOG.md', str_replace('## Unreleased', "## Unreleased\n\n## 1.1.0 - 2026-02-28", self::CHANGELOG));
+        $this->commit('Release API');
+
+        $this->assertSame(Command::SUCCESS, $this->check('HEAD^1', 'HEAD'));
+        $this->assertStringNotContainsString('fragment', $this->display());
+    }
+
+    public function test_fragment_needs_no_pull_request_link(): void
+    {
+        $this->write('src/API/a.php', '<?php // changed');
+        $this->write('src/API/.changelog/fix.md', self::FRAGMENT);
+        $this->commit('Change API');
+
+        $this->assertSame(Command::SUCCESS, $this->checkPr('12', 'HEAD^1', 'HEAD'));
+    }
+
+    /**
+     * @dataProvider exportIgnored
+     */
+    public function test_new_fragment_passes_when_its_package_export_ignores_them(string $attributes): void
+    {
+        $this->write('src/API/.gitattributes', $attributes);
+        $this->write('src/API/.changelog/fix.md', self::FRAGMENT);
+        $this->commit('Note API');
+
+        $this->assertSame(Command::SUCCESS, $this->check('HEAD^1', 'HEAD'), $this->display());
+    }
+
+    public static function exportIgnored(): iterable
+    {
+        yield 'anchored' => ["/.changelog export-ignore\n"];
+        yield 'unanchored' => [".changelog export-ignore\n"];
+        yield 'trailing slash' => ["/.changelog/ export-ignore\n"];
+        yield 'its contents' => ["/.changelog/** export-ignore\n"];
+        yield 'among other attributes' => ["# Not in dist\n\n/tests\texport-ignore\n/.changelog  linguist-generated export-ignore\r\n"];
+        yield 'unset then set' => ["/.changelog -export-ignore\n/.changelog export-ignore\n"];
+    }
+
+    /**
+     * @dataProvider notExportIgnored
+     */
+    public function test_new_fragment_fails_when_its_package_does_not_export_ignore_them(string $attributes): void
+    {
+        $this->write('src/API/.gitattributes', $attributes);
+        $this->write('.gitattributes', "/src/API/.changelog export-ignore\n");
+        $this->write('src/API/.changelog/fix.md', self::FRAGMENT);
+        $this->commit('Note API');
+        putenv('GITHUB_ACTIONS=true');
+
+        $this->assertSame(Command::FAILURE, $this->check('HEAD^1', 'HEAD'));
+        $this->assertStringContainsString(
+            "\nsrc/API/.gitattributes: .changelog is not export-ignored, so fragments would be in the package. Add the line: /.changelog export-ignore\n",
+            $this->display(),
+        );
+        $this->assertStringContainsString("\n::error file=src/API/.gitattributes::.changelog is not export-ignored", $this->display());
+    }
+
+    public static function notExportIgnored(): iterable
+    {
+        yield 'other directories only' => ["/tests export-ignore\n"];
+        yield 'below another directory' => ["*/.changelog export-ignore\n"];
+        yield 'only markdown in it' => ["/.changelog/*.md export-ignore\n"];
+        yield 'unset' => ["/.changelog -export-ignore\n"];
+        yield 'set then unset' => ["/.changelog export-ignore\n/.changelog !export-ignore\n"];
+        yield 'commented out' => ["# /.changelog export-ignore\n"];
+    }
+
+    public function test_new_fragment_fails_when_its_package_has_no_gitattributes(): void
+    {
+        $this->git('rm', '--quiet', 'src/API/.gitattributes');
+        $this->write('src/API/.changelog/fix.md', self::FRAGMENT);
+        $this->commit('Note API');
+
+        $this->assertSame(Command::FAILURE, $this->check('HEAD^1', 'HEAD'));
+        $this->assertStringContainsString('src/API/.gitattributes: .changelog is not export-ignored', $this->display());
+    }
+
+    public function test_package_without_new_fragments_needs_no_export_ignore(): void
+    {
+        $this->write('src/API/.changelog/fix.md', self::FRAGMENT);
+        $this->commit('Note API');
+        $this->write('src/API/.gitattributes', '');
+        $this->write('src/API/a.php', '<?php // released');
+        $this->git('rm', '--quiet', 'src/API/.changelog/fix.md');
+        $this->commit('Release API');
+
+        $this->assertSame(Command::SUCCESS, $this->check('HEAD^1', 'HEAD'));
+    }
+
+    public function test_fragment_in_a_split_without_a_changelog_fails(): void
+    {
+        $this->write('src/Context/.gitattributes', self::EXPORT_IGNORE);
+        $this->write('src/Context/.changelog/fix.md', self::FRAGMENT);
+        $this->commit('Note Context');
+
+        $this->assertSame(Command::FAILURE, $this->check('HEAD^1', 'HEAD'));
+        $this->assertMatchesRegularExpression('/^  src\/Context +changed, has no CHANGELOG.md$/m', $this->display());
     }
 
     public function test_file_moved_between_packages_changes_both(): void
@@ -102,7 +314,7 @@ class ChangelogCheckCommandTest extends TestCase
 
         $this->assertSame(Command::FAILURE, $this->check('HEAD^1', 'HEAD'));
         $this->assertMatchesRegularExpression('/^  src\/API +changed, Unreleased not updated$/m', $this->display());
-        $this->assertStringContainsString('Add an entry under Unreleased', $this->display());
+        $this->assertStringContainsString("\nAdd a fragment in .changelog/ to each package not updated, if the change affects users.\n", $this->display());
 
         putenv('GITHUB_ACTIONS=true');
         $this->check('HEAD^1', 'HEAD');
@@ -501,7 +713,7 @@ class ChangelogCheckCommandTest extends TestCase
 
         $this->assertSame(Command::FAILURE, $this->check('HEAD^1', 'HEAD'));
         $this->assertStringContainsString('src/API/CHANGELOG.md: line 8: expected a "- " entry', $this->display());
-        $this->assertStringNotContainsString('Add an entry under Unreleased', $this->display());
+        $this->assertStringNotContainsString('Add a fragment', $this->display());
     }
 
     public function test_deleted_changelog_fails(): void
