@@ -6,7 +6,6 @@ namespace OpenTelemetry\DevTools\Console\Command\Changelog;
 
 use OpenTelemetry\DevTools\Console\Command\BaseCommand;
 use OpenTelemetry\DevTools\Package\Changelog\ChangelogException;
-use OpenTelemetry\DevTools\Package\Changelog\ChangelogLinks;
 use OpenTelemetry\DevTools\Package\Changelog\ChangelogParser;
 use OpenTelemetry\DevTools\Package\Changelog\ChangelogReleases;
 use OpenTelemetry\DevTools\Package\Git\GitRunner;
@@ -20,11 +19,9 @@ use Symfony\Component\Console\Input\InputOption;
 use Symfony\Component\Console\Output\OutputInterface;
 
 /**
- * Checks that each split package changed in a pull request has a changelog fragment or a new entry
- * under Unreleased in its CHANGELOG.md, that no released section changed, and that each changed
- * CHANGELOG.md and fragment is one release:prep can read. A package with new fragments must keep
- * them out of its dist archives. Given the pull request's number, it also checks each new
- * Unreleased entry links to it. A fragment needs no link, as release:prep adds it.
+ * Checks that each split package changed in a pull request has a changelog fragment, that no entry
+ * was added to its CHANGELOG.md directly, and that each changed CHANGELOG.md and fragment is one
+ * release:prep can read. A package with new fragments must keep them out of its dist archives.
  */
 class ChangelogCheckCommand extends BaseCommand
 {
@@ -48,10 +45,10 @@ class ChangelogCheckCommand extends BaseCommand
     protected function configure(): void
     {
         $this
-            ->setDescription('Check that changed packages have a changelog fragment or Unreleased entry, released sections are unchanged, and changed changelogs and fragments parse')
+            ->setDescription('Check that changed packages have a changelog fragment, CHANGELOG.md has no new entries, and changed changelogs and fragments parse')
             ->addArgument('revisions', InputArgument::IS_ARRAY, 'revisions to pass to git diff (default: everything since the merge base with ' . self::BASE . ', including uncommitted and untracked files)')
             ->addOption('path', null, InputOption::VALUE_OPTIONAL, 'path to a monorepo checkout (default: working directory)')
-            ->addOption('pr', null, InputOption::VALUE_REQUIRED, 'number of the pull request being checked, which each new Unreleased entry must link to')
+            ->addOption('pr', null, InputOption::VALUE_REQUIRED, 'deprecated and ignored, as release:prep links each fragment to its pull request')
         ;
     }
 
@@ -79,12 +76,7 @@ class ChangelogCheckCommand extends BaseCommand
         }
 
         try {
-            $checkout = MonorepoCheckout::read($path);
-            $prefixes = $checkout->prefixes;
-            if ($pr !== null && $checkout->repository === null) {
-                throw new RuntimeException('--pr needs project_url in .gitsplit.yml, to know the repository');
-            }
-            $url = $pr === null ? null : "https://github.com/{$checkout->repository}/pull/{$pr}";
+            $prefixes = MonorepoCheckout::read($path)->prefixes;
             if ($revisions === []) {
                 $base = $this->git->mergeBase($path, self::BASE, 'HEAD');
                 $output->writeln(sprintf('Changes since %s (merge base with %s), including uncommitted files:', substr($base, 0, 8), self::BASE));
@@ -145,7 +137,7 @@ class ChangelogCheckCommand extends BaseCommand
             $output->writeln('  No package changed.');
         }
         $errors = 0;
-        $released = $unlinked = false;
+        $released = $direct = false;
         foreach ($prefixes as $prefix) {
             $file = "{$prefix}/" . self::CHANGELOG_FILE;
             $changelog = $changelogs[$prefix];
@@ -166,18 +158,9 @@ class ChangelogCheckCommand extends BaseCommand
                 $released = true;
                 $this->error($output, $file, $problem);
             }
-            $entries = $this->newEntries($baseChangelogs[$prefix], $changelog);
-            if ($entries !== []) {
-                $directory = "{$prefix}/" . self::FRAGMENT_DIR;
-                $this->warning($output, $file, "new entries under Unreleased can conflict with other pull requests. Add them as a fragment in {$directory}/ instead");
-            }
-            if ($url === null) {
-                continue;
-            }
-            $links = new ChangelogLinks($changelog);
-            foreach (array_filter($entries, static fn (string $entry): bool => !$links->linksTo($entry, $url)) as $entry) {
-                $unlinked = true;
-                $this->error($output, $file, "entry doesn't link to #{$pr}: " . explode("\n", $entry)[0]);
+            foreach ($this->newEntries($baseChangelogs[$prefix], $changelog) as $entry) {
+                $direct = true;
+                $this->error($output, $file, "new entry belongs in a fragment in {$prefix}/" . self::FRAGMENT_DIR . '/: ' . explode("\n", $entry)[0]);
             }
         }
         foreach (array_merge(...array_values($fragments)) as $file => $fragment) {
@@ -206,16 +189,16 @@ class ChangelogCheckCommand extends BaseCommand
         }
         if ($released) {
             $output->writeln('');
-            $output->writeln('Move new entries from a released section to Unreleased.');
+            $output->writeln('Move new entries from a released section into a fragment in ' . self::FRAGMENT_DIR . '/.');
             $output->writeln('To correct a released section on purpose, a maintainer can add the skip-changelog label.');
         }
-        if ($unlinked) {
+        if ($direct) {
             $output->writeln('');
-            $output->writeln("End each new entry with ([#{$pr}]), and add this line at the end of the file:");
-            $output->writeln(OutputFormatter::escape("[#{$pr}]: {$url}"));
+            $output->writeln("New entries go in a fragment, so pull requests don't conflict in CHANGELOG.md.");
+            $output->writeln('To change an Unreleased entry on purpose, a maintainer can add the skip-changelog label.');
         }
 
-        return !$missing && !$deleted && !$noChangelog && !$released && !$unlinked && $errors === 0 ? Command::SUCCESS : Command::FAILURE;
+        return !$missing && !$deleted && !$noChangelog && !$released && !$direct && $errors === 0 ? Command::SUCCESS : Command::FAILURE;
     }
 
     /**

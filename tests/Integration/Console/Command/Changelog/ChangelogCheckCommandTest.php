@@ -16,7 +16,6 @@ use Symfony\Component\Process\Process;
 class ChangelogCheckCommandTest extends TestCase
 {
     private const CHANGELOG = "# Changelog\n\n## Unreleased\n\n### Added\n\n- A new thing.\n";
-    private const DEFINITION_12 = "[#12]: https://github.com/open-telemetry/opentelemetry-php/pull/12\n";
     private const RELEASED = "# Changelog\n\n## Unreleased\n\n### Added\n\n- A new thing.\n\n## 1.0.0 - 2026-01-31\n\n### Fixed\n\n- An old fix.\n";
     private const FRAGMENT = "### Fixed\n\n- A fix.\n";
     private const EXPORT_IGNORE = "/tests export-ignore\n/.changelog export-ignore\n";
@@ -75,13 +74,13 @@ class ChangelogCheckCommandTest extends TestCase
         $this->assertStringNotContainsString('src/SDK', $this->display());
     }
 
-    public function test_source_changed_with_its_changelog_passes(): void
+    public function test_source_changed_with_its_changelog_has_an_entry(): void
     {
         $this->write('src/API/a.php', '<?php // changed');
         $this->write('src/API/CHANGELOG.md', self::CHANGELOG . "- Another.\n");
         $this->commit('Change API');
 
-        $this->assertSame(Command::SUCCESS, $this->check('HEAD^1', 'HEAD'));
+        $this->check('HEAD^1', 'HEAD');
         $this->assertMatchesRegularExpression('/^  src\/API +changed, CHANGELOG.md updated$/m', $this->display());
         $this->assertStringNotContainsString('Add a fragment', $this->display());
     }
@@ -178,19 +177,24 @@ class ChangelogCheckCommandTest extends TestCase
         $this->assertStringNotContainsString('.gitkeep', $this->display());
     }
 
-    public function test_new_entry_under_unreleased_passes_suggesting_a_fragment(): void
+    public function test_new_entry_under_unreleased_fails_with_the_fragment_to_add(): void
     {
         $this->write('src/API/a.php', '<?php // changed');
         $this->write('src/API/CHANGELOG.md', self::CHANGELOG . "- Another.\n");
         $this->commit('Change API');
-        putenv('GITHUB_ACTIONS=true');
 
-        $this->assertSame(Command::SUCCESS, $this->check('HEAD^1', 'HEAD'));
+        $this->assertSame(Command::FAILURE, $this->check('HEAD^1', 'HEAD'));
+        $this->assertStringContainsString("\nsrc/API/CHANGELOG.md: new entry belongs in a fragment in src/API/.changelog/: Another.\n", $this->display());
         $this->assertStringContainsString(
-            "\nsrc/API/CHANGELOG.md: new entries under Unreleased can conflict with other pull requests. Add them as a fragment in src/API/.changelog/ instead\n",
+            "\nNew entries go in a fragment, so pull requests don't conflict in CHANGELOG.md.\n"
+            . "To change an Unreleased entry on purpose, a maintainer can add the skip-changelog label.\n",
             $this->display(),
         );
-        $this->assertStringContainsString("\n::warning file=src/API/CHANGELOG.md::new entries under Unreleased", $this->display());
+        $this->assertStringNotContainsString('A new thing.', $this->display());
+
+        putenv('GITHUB_ACTIONS=true');
+        $this->check('HEAD^1', 'HEAD');
+        $this->assertStringContainsString("\n::error file=src/API/CHANGELOG.md::new entry belongs in a fragment in src/API/.changelog/: Another.\n", $this->display());
     }
 
     public function test_release_that_empties_unreleased_does_not_suggest_a_fragment(): void
@@ -202,13 +206,21 @@ class ChangelogCheckCommandTest extends TestCase
         $this->assertStringNotContainsString('fragment', $this->display());
     }
 
-    public function test_fragment_needs_no_pull_request_link(): void
+    public function test_pull_request_is_ignored(): void
     {
+        $this->write('.gitsplit.yml', (string) preg_replace('/^project_url:.*\n/', '', (string) file_get_contents("{$this->dir}/.gitsplit.yml")));
         $this->write('src/API/a.php', '<?php // changed');
         $this->write('src/API/.changelog/fix.md', self::FRAGMENT);
         $this->commit('Change API');
 
         $this->assertSame(Command::SUCCESS, $this->checkPr('12', 'HEAD^1', 'HEAD'));
+
+        $this->write('src/SDK/CHANGELOG.md', self::CHANGELOG . "- Another.\n");
+        $this->commit('Note SDK');
+
+        $this->assertSame(Command::FAILURE, $this->checkPr('12', 'HEAD^1', 'HEAD'));
+        $this->assertStringContainsString('new entry belongs in a fragment in src/SDK/.changelog/: Another.', $this->display());
+        $this->assertStringNotContainsString('link', $this->display());
     }
 
     /**
@@ -352,7 +364,7 @@ class ChangelogCheckCommandTest extends TestCase
         $this->write('src/API/CHANGELOG.md', self::CHANGELOG . "- A dash.\n");
         $this->commit('Change API');
 
-        $this->assertSame(Command::SUCCESS, $this->check('HEAD^1', 'HEAD'));
+        $this->check('HEAD^1', 'HEAD');
         $this->assertMatchesRegularExpression('/^  src\/API +changed, CHANGELOG.md updated$/m', $this->display());
     }
 
@@ -435,6 +447,7 @@ class ChangelogCheckCommandTest extends TestCase
         $this->check('HEAD^1', 'HEAD');
 
         $this->assertStringContainsString('src/API/CHANGELOG.md: released section 1.0.0 changed', $this->display());
+        $this->assertStringContainsString("\nMove new entries from a released section into a fragment in .changelog/.\n", $this->display());
     }
 
     public function test_changed_released_heading_fails(): void
@@ -475,106 +488,53 @@ class ChangelogCheckCommandTest extends TestCase
     {
         $this->write('src/API/CHANGELOG.md', self::RELEASED);
         $this->commit('Release API');
-        $this->write('src/API/CHANGELOG.md', str_replace('- A new thing.', '- A new thing ([#7]).', self::RELEASED) . "\n[#7]: https://x/7\n");
-        $this->commit('Link API');
+        $this->write('src/API/CHANGELOG.md', str_replace(
+            "## Unreleased\n\n### Added\n\n- A new thing.\n",
+            "## Unreleased\n\n## 1.1.0 - 2026-02-28\n\n### Added\n\n- A new thing ([#7]).\n",
+            self::RELEASED,
+        ) . "\n[#7]: https://x/7\n");
+        $this->commit('Prepare release');
 
         $this->assertSame(Command::SUCCESS, $this->check('HEAD^1', 'HEAD'));
     }
 
-    public function test_new_entry_linking_the_pull_request_passes(): void
-    {
-        $this->write('src/API/a.php', '<?php // changed');
-        $this->write('src/API/CHANGELOG.md', self::CHANGELOG . "- Another ([#12]).\n\n" . self::DEFINITION_12);
-        $this->commit('Change API');
-
-        $this->assertSame(Command::SUCCESS, $this->checkPr('12', 'HEAD^1', 'HEAD'));
-    }
-
-    public function test_new_entry_linking_the_pull_request_inline_passes(): void
-    {
-        $this->write('src/API/CHANGELOG.md', self::CHANGELOG . "- Another ([#12](https://github.com/open-telemetry/opentelemetry-php/pull/12)).\n");
-        $this->commit('Note API');
-
-        $this->assertSame(Command::SUCCESS, $this->checkPr('12', 'HEAD^1', 'HEAD'));
-    }
-
-    public function test_new_entry_without_the_pull_request_link_fails_with_the_text_to_add(): void
-    {
-        $this->write('src/API/a.php', '<?php // changed');
-        $this->write('src/API/CHANGELOG.md', self::CHANGELOG . "- Another.\n");
-        $this->commit('Change API');
-
-        $this->assertSame(Command::FAILURE, $this->checkPr('12', 'HEAD^1', 'HEAD'));
-        $this->assertStringContainsString('src/API/CHANGELOG.md: entry doesn\'t link to #12: Another.', $this->display());
-        $this->assertStringContainsString("End each new entry with ([#12]), and add this line at the end of the file:\n" . self::DEFINITION_12, $this->display());
-
-        putenv('GITHUB_ACTIONS=true');
-        $this->checkPr('12', 'HEAD^1', 'HEAD');
-        $this->assertStringContainsString("\n::error file=src/API/CHANGELOG.md::entry doesn't link to #12: Another.\n", $this->display());
-    }
-
-    public function test_new_entry_linking_another_pull_request_fails(): void
-    {
-        $this->write('src/API/CHANGELOG.md', self::CHANGELOG . "- Another ([#12]).\n\n" . self::DEFINITION_12);
-        $this->commit('Note API');
-
-        $this->assertSame(Command::FAILURE, $this->checkPr('13', 'HEAD^1', 'HEAD'));
-        $this->assertStringContainsString('entry doesn\'t link to #13: Another ([#12]).', $this->display());
-    }
-
-    public function test_reworded_entry_must_link_the_pull_request(): void
+    public function test_reworded_entry_is_new(): void
     {
         $this->write('src/API/CHANGELOG.md', str_replace('A new thing.', 'A newer thing.', self::CHANGELOG));
         $this->commit('Reword API');
 
-        $this->assertSame(Command::FAILURE, $this->checkPr('12', 'HEAD^1', 'HEAD'));
-        $this->assertStringContainsString('entry doesn\'t link to #12: A newer thing.', $this->display());
+        $this->assertSame(Command::FAILURE, $this->check('HEAD^1', 'HEAD'));
+        $this->assertStringContainsString('new entry belongs in a fragment in src/API/.changelog/: A newer thing.', $this->display());
     }
 
-    public function test_new_copy_of_an_existing_entry_must_link_the_pull_request(): void
+    public function test_new_copy_of_an_existing_entry_is_new(): void
     {
         $this->write('src/API/CHANGELOG.md', self::CHANGELOG . "\n### Fixed\n\n- A new thing.\n");
         $this->commit('Note API');
 
-        $this->assertSame(Command::FAILURE, $this->checkPr('12', 'HEAD^1', 'HEAD'));
-        $this->assertSame(1, substr_count($this->display(), "entry doesn't link to #12: A new thing."));
+        $this->assertSame(Command::FAILURE, $this->check('HEAD^1', 'HEAD'));
+        $this->assertSame(1, substr_count($this->display(), 'new entry belongs in a fragment in src/API/.changelog/: A new thing.'));
     }
 
-    public function test_entries_already_unreleased_need_no_link(): void
-    {
-        $this->write('src/API/CHANGELOG.md', str_replace('- A new thing.', "- A first ([#12]).\n- A new thing.", self::CHANGELOG) . "\n" . self::DEFINITION_12);
-        $this->commit('Note API');
-
-        $this->assertSame(Command::SUCCESS, $this->checkPr('12', 'HEAD^1', 'HEAD'));
-    }
-
-    public function test_release_that_empties_unreleased_passes_with_a_pull_request(): void
-    {
-        $this->write('src/API/a.php', '<?php // alias moved');
-        $this->write('src/API/CHANGELOG.md', str_replace("## Unreleased\n", "## Unreleased\n\n## 1.1.0 - 2026-02-28\n", self::CHANGELOG));
-        $this->commit('Prepare release');
-
-        $this->assertSame(Command::SUCCESS, $this->checkPr('12', 'HEAD^1', 'HEAD'));
-    }
-
-    public function test_every_entry_of_a_base_that_does_not_parse_must_link(): void
+    public function test_every_entry_of_a_base_that_does_not_parse_is_new(): void
     {
         $this->write('src/API/CHANGELOG.md', self::CHANGELOG . "* Not a dash.\n");
         $this->commit('Break API');
-        $this->write('src/API/CHANGELOG.md', self::CHANGELOG . "- A dash ([#12]).\n\n" . self::DEFINITION_12);
+        $this->write('src/API/CHANGELOG.md', self::CHANGELOG . "- A dash.\n");
         $this->commit('Fix API');
 
-        $this->assertSame(Command::FAILURE, $this->checkPr('12', 'HEAD^1', 'HEAD'));
-        $this->assertStringContainsString('entry doesn\'t link to #12: A new thing.', $this->display());
-        $this->assertStringNotContainsString('A dash', $this->display());
+        $this->assertSame(Command::FAILURE, $this->check('HEAD^1', 'HEAD'));
+        $this->assertStringContainsString('new entry belongs in a fragment in src/API/.changelog/: A new thing.', $this->display());
+        $this->assertStringContainsString('new entry belongs in a fragment in src/API/.changelog/: A dash.', $this->display());
     }
 
-    public function test_without_a_range_only_changed_changelogs_need_the_link(): void
+    public function test_without_a_range_new_entries_fail(): void
     {
         $this->git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-        $this->write('src/API/CHANGELOG.md', self::CHANGELOG . "- Another ([#12]).\n\n" . self::DEFINITION_12);
+        $this->write('src/API/CHANGELOG.md', self::CHANGELOG . "- Another.\n");
 
-        $this->assertSame(Command::SUCCESS, $this->checkPr('12'));
+        $this->assertSame(Command::FAILURE, $this->check());
+        $this->assertStringContainsString('new entry belongs in a fragment in src/API/.changelog/: Another.', $this->display());
         $this->assertStringNotContainsString('src/SDK', $this->display());
     }
 
@@ -584,18 +544,10 @@ class ChangelogCheckCommandTest extends TestCase
         $this->assertStringContainsString('--pr must be a pull request number, not "abc"', $this->display());
     }
 
-    public function test_pull_request_needs_a_project_url(): void
-    {
-        $this->write('.gitsplit.yml', (string) preg_replace('/^project_url:.*\n/', '', (string) file_get_contents("{$this->dir}/.gitsplit.yml")));
-
-        $this->assertSame(Command::FAILURE, $this->checkPr('12', 'HEAD'));
-        $this->assertStringContainsString('--pr needs project_url in .gitsplit.yml, to know the repository', $this->display());
-    }
-
     public function test_changelog_changed_alone_passes(): void
     {
-        $this->write('src/API/CHANGELOG.md', self::CHANGELOG . "- Another.\n");
-        $this->commit('Note API');
+        $this->write('src/API/CHANGELOG.md', "# Changelog\n\n## Unreleased\n");
+        $this->commit('Drop API entry');
 
         $this->assertSame(Command::SUCCESS, $this->check('HEAD^1', 'HEAD'));
         $this->assertMatchesRegularExpression('/^  src\/API +CHANGELOG.md updated$/m', $this->display());
@@ -767,7 +719,7 @@ class ChangelogCheckCommandTest extends TestCase
     {
         $this->write('src/SDK/CHANGELOG.md', self::CHANGELOG . "* Not a dash.\n");
         $this->commit('Break SDK');
-        $this->write('src/SDK/CHANGELOG.md', self::CHANGELOG . "- Fixed it.\n");
+        $this->write('src/SDK/CHANGELOG.md', "# Changelog\n\n## Unreleased\n");
 
         $this->assertSame(Command::SUCCESS, $this->check('HEAD^1'));
     }
