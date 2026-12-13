@@ -28,6 +28,7 @@ PECL.
   - [Create a GitHub token](#create-a-github-token)
 - [Release a monorepo, step by step](#release-a-monorepo-step-by-step)
 - [Write changelog entries](#write-changelog-entries)
+  - [Write a changelog fragment](#write-a-changelog-fragment)
 - [Check changelogs in a pull request](#check-changelogs-in-a-pull-request)
   - [Run it in a pull request workflow](#run-it-in-a-pull-request-workflow)
   - [Run it before pushing](#run-it-before-pushing)
@@ -35,6 +36,7 @@ PECL.
 - [Prepare a release](#prepare-a-release)
   - [Start from an up-to-date checkout](#start-from-an-up-to-date-checkout)
   - [What release:prep changes](#what-releaseprep-changes)
+  - [Compile changelog fragments](#compile-changelog-fragments)
   - [Tag order and constraint warnings](#tag-order-and-constraint-warnings)
   - [Packages versioned from a file](#packages-versioned-from-a-file)
   - [Read the suggestions as JSON](#read-the-suggestions-as-json)
@@ -65,7 +67,7 @@ PECL.
 
 | Command | What it does | GitHub token |
 |---|---|---|
-| `changelog:check` | Checks that changed packages have an Unreleased entry, released sections are unchanged, and changed changelogs parse | Not used |
+| `changelog:check` | Checks that changed packages have a changelog fragment, `CHANGELOG.md` has no new entries, and changed changelogs and fragments parse | Not used |
 | `release:prep` | Suggests each package's next version and prepares the changelogs, branch aliases and `replace` for tagging | Optional |
 | `release:pr` | Opens or rebuilds the release pull request, from `release:prep` on main | Required |
 | `release:pr:stale` | Marks the release pull request stale once main has moved past it | Required |
@@ -129,8 +131,8 @@ export GITHUB_TOKEN=<fine-grained-token>
 
 ## Release a monorepo, step by step
 
-1. Each pull request that changes a package adds an entry under `## Unreleased` in its
-   `CHANGELOG.md`. [changelog:check](#check-changelogs-in-a-pull-request) enforces this in CI.
+1. Each pull request that changes a package adds a [changelog fragment](#write-a-changelog-fragment).
+   [changelog:check](#check-changelogs-in-a-pull-request) enforces this in CI.
 2. Run [release:prep](#prepare-a-release) on an up-to-date checkout. It dates each changelog section
    and moves the branch aliases and the root `replace` to the new versions.
 3. Review the changes with `git diff`, open a pull request, and merge it.
@@ -181,18 +183,56 @@ Anything else under Unreleased is an error naming its line, rather than being le
 release: an unknown heading, a `*` bullet, an entry before the first section, a paragraph, a code
 block that is not closed, or a second `## Unreleased`.
 
+### Write a changelog fragment
+
+Pull requests that all edit `## Unreleased` conflict with each other, and a rebase can move an entry
+into a released section without a conflict. A fragment avoids both. Each pull request adds its own
+file to the package's `.changelog/` directory, and only `release:prep` writes `CHANGELOG.md`.
+[changelog:check](#check-changelogs-in-a-pull-request) fails a pull request that adds an entry to it.
+
+A fragment holds what would go under `## Unreleased`, without the pull request link, as
+`release:prep` adds it. Name it after the branch, so two pull requests don't pick the same name:
+
+```markdown
+### Fixed
+
+- Spans are no longer dropped at shutdown.
+```
+
+Every `*.md` file in `.changelog/` is a fragment. `release:prep` warns about any other file there
+that isn't hidden, such as `fix.MD`, as it won't be released. The rules are those of Unreleased,
+held more strictly: each section at most once and not empty, at least one entry, and no link
+definitions. A fragment that breaks them fails `release:prep`, naming the file and line.
+
+Fragments should not ship in the package, so its `.gitattributes` needs this line:
+
+```text
+/.changelog export-ignore
+```
+
+[changelog:check](#check-changelogs-in-a-pull-request) fails a pull request that adds a fragment to a
+package without it. Only the package's own `.gitattributes` counts, as its split repository has no
+other.
+
 ## Check changelogs in a pull request
 
-`changelog:check` compares each changed package's `CHANGELOG.md` before and after a pull request.
-It fails when:
+`changelog:check` compares each changed package's fragments and `CHANGELOG.md` before and after a
+pull request. It fails when:
 
-- the package's source changed but its Unreleased entries didn't. An entry added under a released
-  heading doesn't count, nor does re-wrapping one,
+- the package's source changed, but no fragment was added, changed or deleted, and its Unreleased
+  entries didn't change. An entry added under a released heading doesn't count, nor does
+  re-wrapping one,
 - a released section changed or was removed. A new dated section, as `release:prep` adds, is fine,
 - the package has no `CHANGELOG.md`, or it was deleted,
-- with `--pr`, a new or reworded Unreleased entry doesn't link to that pull request,
-- the changelog doesn't parse with the [rules above](#write-changelog-entries). The error names
-  the file and line.
+- an entry was added to Unreleased, or reworded, instead of written as a fragment. Each one is
+  named,
+- a changed changelog or fragment doesn't parse with the [rules above](#write-changelog-entries).
+  The error names the file and line,
+- a fragment was added or changed, and the package's `.gitattributes` doesn't
+  [export-ignore](#write-a-changelog-fragment) `.changelog`.
+
+It warns, without failing, about a file in `.changelog/` that isn't hidden and isn't a fragment,
+such as `fix.MD`.
 
 Source is what a package ships: a `.php` file or a `composer.json`. These don't count, with paths
 relative to the package:
@@ -209,70 +249,68 @@ It reads only the checkout. For each package with changed files it prints one st
 
 | Status | Fails |
 |---|---|
+| `changed, fragment updated` | No |
 | `changed, CHANGELOG.md updated` | No |
 | `changed, CHANGELOG.md not updated` | Yes |
 | `changed, Unreleased not updated` | Yes |
 | `changed, has no CHANGELOG.md` | Yes |
 | `CHANGELOG.md deleted` | Yes |
+| `fragment updated` | No |
 | `CHANGELOG.md updated` | No |
 | `no source changed, no entry needed` | No |
 
-Released sections and links are reported after the statuses, one line each:
+Other problems, such as new entries in a `CHANGELOG.md` updated, are reported after the statuses,
+one line each:
 
 ```text
 src/SDK/CHANGELOG.md: released section 1.17.0 changed
-src/SDK/CHANGELOG.md: entry doesn't link to #2130: Exclude requests by header.
+src/SDK/CHANGELOG.md: new entry belongs in a fragment in src/SDK/.changelog/: Exclude requests by header.
+src/SDK/.changelog/exclude-by-header.md: line 1: entries go under a ### heading
 ```
 
 Under GitHub Actions (`GITHUB_ACTIONS` set), each failure is also printed as an `::error` workflow
-command, which marks the file in the pull request.
+command, and each warning as a `::warning`, which marks the file in the pull request.
 
 ### Run it in a pull request workflow
 
 The arguments are revisions for `git diff`. A pull request workflow checks out its merge commit with
-`fetch-depth: 2`, and compares it with its first parent, the base branch. Pass the pull request
-number through `env:`, not `${{ }}` in `run:`:
+`fetch-depth: 2`, and compares it with its first parent, the base branch:
 
 ```yaml
 - name: Check changelogs
-  env:
-    PR: ${{ github.event.pull_request.number }}
-  run: vendor/bin/otel changelog:check --pr="$PR" HEAD^1 HEAD
+  run: vendor/bin/otel changelog:check HEAD^1 HEAD
 ```
 
-`--pr` needs `project_url` in `.gitsplit.yml`, to build the pull request's URL. An entry links to it
-with a reference, `([#2130])` and a `[#2130]: https://...` definition, or an inline link. Entries
-already under Unreleased before the pull request need no link. When an entry has none, the output
-gives the text to add.
+`--pr` is deprecated and ignored, so a workflow that passes it still works. `release:prep` links
+each fragment to its pull request instead.
 
-Changelogs are read as they are in the last revision, so the result doesn't depend on what is checked
-out. They are compared with the first revision. `A..B` compares `A` with `B`, and `A...B` compares
-their merge base with `B`. One revision is compared with the working tree, as `git diff` does.
+Changelogs and fragments are read as they are in the last revision, so the result doesn't depend on
+what is checked out. Only the fragments the diff adds or changes are parsed. They are compared with
+the first revision. `A..B` compares `A` with `B`, and `A...B` compares their merge base with `B`.
+One revision is compared with the working tree, as `git diff` does.
 
 A changelog that doesn't parse at the first revision counts as an empty Unreleased, so a pull request
-that fixes it isn't blamed for it. With `--pr`, each of its entries then needs the link.
+that fixes it still has an entry. Each of its entries is then new, so the fix needs `skip-changelog`.
 
 ### Run it before pushing
 
 Without arguments it checks everything since the merge base with `origin/main`, including uncommitted
-and untracked files, and parses every changelog:
+and untracked files, and parses every changelog and fragment:
 
 ```shell
 vendor/bin/otel changelog:check
 ```
 
-Leave out `--pr` until the pull request is open and has a number.
-
 ### Skip the check
 
 A change that doesn't affect users needs no entry. A maintainer can skip the check by adding the
 `skip-changelog` label to the pull request, which the workflow tests in its `if:`. The same label
-lets through a deliberate correction to a released section.
+lets through a deliberate correction to `CHANGELOG.md`, such as a typo in an entry.
 
 | Option | Meaning |
 |---|---|
 | `--path` | Monorepo checkout (default: working directory) |
-| `--pr` | Pull request number. Each new Unreleased entry must link to it |
+| `--pr` | Deprecated and ignored |
 
 ## Prepare a release
 
@@ -331,6 +369,8 @@ git rebase FETCH_HEAD
 
 For each package released, it:
 
+- writes its [changelog fragments](#write-a-changelog-fragment) into `## Unreleased` and deletes
+  them, as described [below](#compile-changelog-fragments)
 - renames `## Unreleased` to `## X.Y.Z - YYYY-MM-DD`, and adds an empty `## Unreleased` above it
 - moves its `dev-main` branch alias to the new version's line, such as `1.10.x-dev` to `1.11.x-dev`,
   unless the alias already covers it (`1.x-dev` covers 1.11.0)
@@ -344,8 +384,39 @@ its `replace` entry, so that is the version a `#[PackageDependency]` is checked 
 Entries with no split are left alone. Only the values are rewritten, so the rest of each file is
 untouched. A checkout with no root `composer.json` has no `replace` to update.
 
-A skipped package keeps its changelog and alias, and is reported as "skipped by --set".
+A skipped package keeps its changelog, fragments and alias, and is reported as "skipped by --set".
 `--dry-run` reports every change without writing it.
+
+### Compile changelog fragments
+
+A package's fragments count towards its suggested version, as if their entries were already under
+Unreleased. A package with fragments but no `CHANGELOG.md` is an error, as they would never be
+released.
+
+When it writes, `release:prep` finds the pull request that added each fragment:
+
+1. It takes the newest commit on the branch's first-parent history that added the file. For a
+   branch merged with a merge commit, that is the merge. A fragment name used again after a
+   release deleted it is matched to its new pull request, or to none until it is committed.
+2. It asks GitHub which merged pull requests brought that commit in. When there are several, the
+   one a commit subject ends with, as in `(#N)`, is used, otherwise the first. A subject alone is
+   not trusted, as a backport or revert names another pull request.
+3. A fragment with no pull request, or not committed yet, is written without a link.
+
+Each entry gets a link before its final full stop, so `- A fix.` becomes `- A fix ([#12]).`, and
+`CHANGELOG.md` gets the matching `[#12]: https://...` definition. When `[#12]` is already defined
+as something else, such as a pull request of another repository, the link is written inline
+instead. An entry that already links to its pull request is left as it is. Entries go in after those already under Unreleased, in the order
+their pull requests merged, with uncommitted fragments last. A section missing from Unreleased is
+added in the order of the table above.
+
+The report lists each fragment and its pull request, and the deleted fragments are listed with the
+changed files. Every pull request is found before any package is written, so a failed lookup
+changes nothing. Finding the commits needs the full history, so a shallow clone with fragments
+fails. A fragment that cannot be deleted fails its package, and leaves its `CHANGELOG.md`, alias
+and fragments as they were, so the next run does not release it twice. Fragments are deleted, so
+a `.changelog` directory or fragment that links outside the checkout is an error.
+`--dry-run` reads no history and asks GitHub nothing, so it works in a shallow clone.
 
 ### Tag order and constraint warnings
 
@@ -477,7 +548,8 @@ an error.
 7. Opens the pull request, if none was open.
 
 The checkout at `--path` is changed and committed, so use a fresh one. The date defaults to today in
-UTC.
+UTC. With fragments, it needs the full history, to [find their pull requests](#compile-changelog-fragments),
+so check out with `fetch-depth: 0`.
 
 ```shell
 vendor/bin/otel release:pr --repository=open-telemetry/opentelemetry-php
