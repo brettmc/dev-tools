@@ -191,13 +191,16 @@ file to the package's `.changelog/` directory, and only `release:prep` writes `C
 [changelog:check](#check-changelogs-in-a-pull-request) fails a pull request that adds an entry to it.
 
 A fragment holds what would go under `## Unreleased`, without the pull request link, as
-`release:prep` adds it. Name it after the branch, so two pull requests don't pick the same name:
+`release:prep` adds it:
 
 ```markdown
 ### Fixed
 
 - Spans are no longer dropped at shutdown.
 ```
+
+Give it a succinct name that represents the work, such as `flush-on-shutdown.md`. The name hardly
+matters, as the release deletes the fragment, and a name can be used again after that.
 
 Every `*.md` file in `.changelog/` is a fragment. `release:prep` warns about any other file there
 that isn't hidden, such as `fix.MD`, as it won't be released. The rules are those of Unreleased,
