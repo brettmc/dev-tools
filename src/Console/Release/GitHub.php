@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace OpenTelemetry\DevTools\Console\Release;
 
+use Composer\Semver\Comparator;
+use Composer\Semver\VersionParser;
 use Http\Discovery\Psr18ClientDiscovery;
 use Nyholm\Psr7\Request;
 use Psr\Http\Client\ClientExceptionInterface;
@@ -29,6 +31,7 @@ class GitHub
     /** @var array<string, list<int>> the merged pull requests of each commit, by `repository@sha` */
     private array $commitPulls = [];
     private OutputInterface $output;
+    private readonly VersionParser $versionParser;
 
     /**
      * Discovery waits for the first request: it throws when no PSR-18 client is installed, which
@@ -38,6 +41,7 @@ class GitHub
     {
         $this->client = $client;
         $this->output = new NullOutput();
+        $this->versionParser = new VersionParser();
     }
 
     public function authenticate(?string $token): void
@@ -53,23 +57,42 @@ class GitHub
     /**
      * The latest release of $repository, or null when it has none. A repository that cannot be seen
      * at all fails, rather than passing for one with no release.
+     *
+     * Latest is the highest version among recent releases, pre-releases included and drafts not.
+     * GitHub's releases/latest leaves out pre-releases, so after 1.0.0-RC1 it still answers the
+     * release before. A tag that is not a version counts only when none is.
      */
     public function latestRelease(string $repository): ?Release
     {
-        $url = self::API . "{$repository}/releases/latest";
-        $response = $this->send('GET', $url);
-        if ($response->getStatusCode() === 404) {
-            //GitHub answers 404 both for no release and for no such repository
-            $this->expect('GET', self::API . $repository, 200);
+        $url = self::API . "{$repository}/releases?per_page=" . self::PER_PAGE;
+        $latest = null;
+        $latestVersion = null;
+        foreach (self::list($this->expect('GET', $url, 200), $url) as $data) {
+            if (self::object($data, 'draft', $url) === true) {
+                continue;
+            }
+            $tag = self::string($data, 'tag_name', $url);
 
+            try {
+                $version = $this->versionParser->normalize($tag);
+            } catch (\UnexpectedValueException) {
+                $latest ??= $data;
+
+                continue;
+            }
+            if ($latestVersion === null || Comparator::greaterThan($version, $latestVersion)) {
+                $latest = $data;
+                $latestVersion = $version;
+            }
+        }
+        if ($latest === null) {
             return null;
         }
-        $data = $this->decode('GET', $url, $response, 200);
 
         $release = new Release();
-        $release->version = self::string($data, 'tag_name', $url);
+        $release->version = self::string($latest, 'tag_name', $url);
         //created_at is when the tag was created, which may be well before the release was published
-        $release->timestamp = self::string($data, 'created_at', $url);
+        $release->timestamp = self::string($latest, 'created_at', $url);
 
         return $release;
     }

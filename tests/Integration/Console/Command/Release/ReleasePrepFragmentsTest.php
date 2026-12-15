@@ -141,7 +141,7 @@ class ReleasePrepFragmentsTest extends TestCase
 
             return match (true) {
                 str_ends_with($url, '/git/ref/heads/main') => new Response(200, [], json_encode(['ref' => 'refs/heads/main', 'object' => ['sha' => $tip]])),
-                str_ends_with($url, '/releases/latest') => new Response(200, [], json_encode(['tag_name' => '1.0.0', 'created_at' => '2026-12-01T00:00:00Z'])),
+                str_ends_with($url, '/releases?per_page=100') => new Response(200, [], json_encode([['tag_name' => '1.0.0', 'created_at' => '2026-12-01T00:00:00Z', 'draft' => false]])),
                 default => new Response(404),
             };
         });

@@ -20,6 +20,7 @@ use Symfony\Component\Console\Output\OutputInterface;
 class GitHubTest extends TestCase
 {
     private const API = 'https://api.github.com/repos/o/r';
+    private const RELEASES = self::API . '/releases?per_page=100';
 
     /** @var array<string, Response> by URL */
     private array $responses = [];
@@ -41,7 +42,7 @@ class GitHubTest extends TestCase
 
     public function test_latest_release(): void
     {
-        $this->respond(self::API . '/releases/latest', ['tag_name' => '1.2.0', 'created_at' => '2026-01-01T00:00:00Z']);
+        $this->respond(self::RELEASES, [self::release('1.2.0')]);
 
         $release = $this->github->latestRelease('o/r');
 
@@ -50,9 +51,67 @@ class GitHubTest extends TestCase
         $this->assertSame('2026-01-01T00:00:00Z', $release->timestamp);
     }
 
+    /**
+     * GitHub's releases/latest leaves out pre-releases, so after 1.0.0-RC1 it would still answer
+     * 0.12.0, and the RC would be suggested and tagged again.
+     */
+    public function test_latest_release_may_be_a_pre_release(): void
+    {
+        $this->respond(self::RELEASES, [self::release('1.0.0-RC1', prerelease: true), self::release('0.12.0')]);
+
+        $this->assertSame('1.0.0-RC1', $this->github->latestRelease('o/r')?->version);
+    }
+
+    public function test_final_release_is_later_than_its_pre_releases(): void
+    {
+        $this->respond(self::RELEASES, [self::release('1.0.0-RC2', prerelease: true), self::release('1.0.0'), self::release('1.0.0-RC1', prerelease: true)]);
+
+        $this->assertSame('1.0.0', $this->github->latestRelease('o/r')?->version);
+    }
+
+    public function test_latest_release_is_the_highest_version_not_the_newest(): void
+    {
+        //a backport created after a newer release
+        $this->respond(self::RELEASES, [self::release('1.4.3', '2026-02-01T00:00:00Z'), self::release('1.5.0')]);
+
+        $release = $this->github->latestRelease('o/r');
+
+        $this->assertSame('1.5.0', $release?->version);
+        $this->assertSame('2026-01-01T00:00:00Z', $release->timestamp);
+    }
+
+    public function test_draft_is_not_the_latest_release(): void
+    {
+        $this->respond(self::RELEASES, [self::release('2.0.0', draft: true), self::release('1.5.0')]);
+
+        $this->assertSame('1.5.0', $this->github->latestRelease('o/r')?->version);
+    }
+
+    public function test_repository_with_only_drafts_has_no_latest_release(): void
+    {
+        $this->respond(self::RELEASES, [self::release('1.0.0', draft: true)]);
+
+        $this->assertNull($this->github->latestRelease('o/r'));
+    }
+
+    public function test_tag_that_is_not_a_version_is_passed_over(): void
+    {
+        $this->respond(self::RELEASES, [self::release('nightly'), self::release('1.2.0')]);
+
+        $this->assertSame('1.2.0', $this->github->latestRelease('o/r')?->version);
+    }
+
+    public function test_newest_tag_is_latest_when_none_is_a_version(): void
+    {
+        //so the caller can say it cannot parse it, rather than treat it as a first release
+        $this->respond(self::RELEASES, [self::release('nightly'), self::release('weekly')]);
+
+        $this->assertSame('nightly', $this->github->latestRelease('o/r')?->version);
+    }
+
     public function test_repository_without_a_release_has_no_latest_release(): void
     {
-        $this->respond(self::API, ['full_name' => 'o/r']);
+        $this->respond(self::RELEASES, []);
 
         $this->assertNull($this->github->latestRelease('o/r'));
     }
@@ -61,21 +120,21 @@ class GitHubTest extends TestCase
     {
         //a wrong split target, or a token without access, must not pass for a first release
         $this->expectException(GitHubException::class);
-        $this->expectExceptionMessage(self::API);
+        $this->expectExceptionMessage('404');
 
         $this->github->latestRelease('o/r');
     }
 
     public function test_error_names_the_url_status_and_message(): void
     {
-        $this->respond(self::API . '/releases/latest', ['message' => 'API rate limit exceeded'], 403);
+        $this->respond(self::RELEASES, ['message' => 'API rate limit exceeded'], 403);
 
         try {
             $this->github->latestRelease('o/r');
             $this->fail('no exception');
         } catch (GitHubException $e) {
             $this->assertSame(403, $e->getCode());
-            $this->assertStringContainsString('GET ' . self::API . '/releases/latest', $e->getMessage());
+            $this->assertStringContainsString('GET ' . self::RELEASES, $e->getMessage());
             $this->assertStringContainsString('403', $e->getMessage());
             $this->assertStringContainsString('API rate limit exceeded', $e->getMessage());
         }
@@ -83,20 +142,20 @@ class GitHubTest extends TestCase
 
     public function test_bad_json_fails_with_the_url(): void
     {
-        $this->responses[self::API . '/releases/latest'] = new Response(200, [], '<html>');
+        $this->responses[self::RELEASES] = new Response(200, [], '<html>');
 
         $this->expectException(GitHubException::class);
-        $this->expectExceptionMessage('GET ' . self::API . '/releases/latest: the response is not JSON');
+        $this->expectExceptionMessage('GET ' . self::RELEASES . ': the response is not JSON');
 
         $this->github->latestRelease('o/r');
     }
 
     public function test_missing_field_fails_with_the_url(): void
     {
-        $this->respond(self::API . '/releases/latest', ['tag_name' => '1.2.0']);
+        $this->respond(self::RELEASES, [['tag_name' => '1.2.0', 'draft' => false]]);
 
         $this->expectException(GitHubException::class);
-        $this->expectExceptionMessage(self::API . '/releases/latest');
+        $this->expectExceptionMessage(self::RELEASES);
 
         $this->github->latestRelease('o/r');
     }
@@ -206,7 +265,7 @@ class GitHubTest extends TestCase
 
     public function test_token_is_sent_as_a_bearer_token(): void
     {
-        $this->respond(self::API, ['full_name' => 'o/r']);
+        $this->respond(self::RELEASES, []);
         $this->github->authenticate('secret');
 
         $this->github->latestRelease('o/r');
@@ -217,7 +276,7 @@ class GitHubTest extends TestCase
 
     public function test_without_a_token_no_authorization_is_sent(): void
     {
-        $this->respond(self::API, ['full_name' => 'o/r']);
+        $this->respond(self::RELEASES, []);
 
         $this->github->latestRelease('o/r');
 
@@ -226,13 +285,13 @@ class GitHubTest extends TestCase
 
     public function test_requests_are_traced_when_very_verbose(): void
     {
-        $this->respond(self::API, ['full_name' => 'o/r']);
+        $this->respond(self::RELEASES, []);
         $output = new BufferedOutput(OutputInterface::VERBOSITY_VERY_VERBOSE);
         $this->github->trace($output);
 
         $this->github->latestRelease('o/r');
 
-        $this->assertStringContainsString('[HTTP] GET ' . self::API . '/releases/latest', $output->fetch());
+        $this->assertStringContainsString('[HTTP] GET ' . self::RELEASES, $output->fetch());
     }
 
     public function test_issue_titles_of_a_label_skip_pull_requests(): void
@@ -582,6 +641,14 @@ class GitHubTest extends TestCase
     private function respond(string $url, mixed $data, int $status = 200, array $headers = []): void
     {
         $this->responses[$url] = new Response($status, $headers, json_encode($data));
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private static function release(string $tag, string $created = '2026-01-01T00:00:00Z', bool $prerelease = false, bool $draft = false): array
+    {
+        return ['tag_name' => $tag, 'created_at' => $created, 'prerelease' => $prerelease, 'draft' => $draft];
     }
 
     /**

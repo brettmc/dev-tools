@@ -33,8 +33,8 @@ class ReleaseCommandTest extends TestCase
     /** @var list<array{method: string, url: string, body: string, authorization: string}> */
     private array $requests = [];
     private ?string $changelog = self::CHANGELOG;
-    private string $latestTag = '1.44.0';
-    /** @var array<string, array{0: string, 1: string, 2: ?string}> prefix, latest tag and changelog by project; sem-conv alone when empty */
+    private ?string $latestTag = '1.44.0';
+    /** @var array<string, array{0: string, 1: ?string, 2: ?string}> prefix, latest tag and changelog by project; sem-conv alone when empty */
     private array $splits = [];
     /** .gitsplit.yml as written, when a test needs it malformed */
     private ?string $gitsplit = null;
@@ -138,6 +138,63 @@ class ReleaseCommandTest extends TestCase
         $this->assertSame('1.45.0', $this->created()['tag_name']);
         $this->assertSame('true', $this->created()['make_latest']);
         $this->assertFalse($this->created()['draft']);
+        $this->assertFalse($this->created()['prerelease']);
+    }
+
+    public function test_no_interaction_releases_a_pre_release_as_not_latest(): void
+    {
+        $this->latestTag = '0.12.0';
+        $this->changelog = self::section('1.0.0-RC1');
+
+        $status = $this->run_release('', ['--format' => 'json'], false);
+
+        $this->assertSame(0, $status);
+        $this->assertSame('1.0.0-RC1', $this->created()['tag_name']);
+        $this->assertTrue($this->created()['prerelease']);
+        $this->assertSame('false', $this->created()['make_latest']);
+        $this->assertFalse($this->json()['releases'][0]['latest']);
+        $this->assertTrue($this->json()['releases'][0]['prerelease']);
+    }
+
+    public function test_pre_release_at_the_prompt_is_not_asked_to_be_latest(): void
+    {
+        $this->latestTag = '0.12.0';
+        $this->changelog = self::section('1.0.0-RC1');
+
+        $status = $this->run_release('
+n
+');
+
+        $this->assertSame(0, $status);
+        $this->assertTrue($this->created()['prerelease']);
+        $this->assertSame('false', $this->created()['make_latest']);
+        $this->assertFalse($this->created()['draft']);
+        $this->assertStringNotContainsString('latest release (Y/n)', $this->output());
+        $this->assertStringContainsString('1.0.0-RC1 is a pre-release, so it is not marked latest', $this->output());
+    }
+
+    public function test_release_after_a_pre_release_is_based_on_it(): void
+    {
+        $this->latestTag = '1.0.0-RC1';
+        $this->changelog = self::section('1.0.0-RC2');
+
+        $this->run_release('', [], false);
+
+        $this->assertSame('1.0.0-RC2', $this->created()['tag_name']);
+        $this->assertTrue($this->created()['prerelease']);
+        $this->assertNotEmpty(preg_grep('#/compare/1\.0\.0-RC1\.\.\.#', array_column($this->requests, 'url')));
+    }
+
+    public function test_final_release_after_a_pre_release_is_latest(): void
+    {
+        $this->latestTag = '1.0.0-RC2';
+        $this->changelog = self::section('1.0.0');
+
+        $this->run_release('', [], false);
+
+        $this->assertSame('1.0.0', $this->created()['tag_name']);
+        $this->assertFalse($this->created()['prerelease']);
+        $this->assertSame('true', $this->created()['make_latest']);
     }
 
     public function test_no_interaction_off_main_is_refused_before_calling_github(): void
@@ -408,7 +465,7 @@ class ReleaseCommandTest extends TestCase
 
     public function test_upstream_commits_of_a_first_release_are_read_back_to_the_start(): void
     {
-        $this->latestStatus = 404;
+        $this->latestTag = null;
 
         $this->run_release("1.0.0\n\n\n");
 
@@ -932,8 +989,8 @@ class ReleaseCommandTest extends TestCase
             'dry_run' => true,
             'sha' => 'abc123',
             'releases' => [
-                ['repository' => 'opentelemetry-php/api', 'version' => '1.11.0', 'target' => 'api-0', 'latest' => true, 'draft' => false, 'url' => null],
-                ['repository' => 'opentelemetry-php/sdk', 'version' => '1.16.0', 'target' => 'sdk-0', 'latest' => true, 'draft' => false, 'url' => null],
+                ['repository' => 'opentelemetry-php/api', 'version' => '1.11.0', 'target' => 'api-0', 'latest' => true, 'prerelease' => false, 'draft' => false, 'url' => null],
+                ['repository' => 'opentelemetry-php/sdk', 'version' => '1.16.0', 'target' => 'sdk-0', 'latest' => true, 'prerelease' => false, 'draft' => false, 'url' => null],
             ],
             'skipped' => [],
             'problems' => [],
@@ -949,7 +1006,7 @@ class ReleaseCommandTest extends TestCase
         $this->assertSame(0, $status);
         $this->assertFalse($this->json()['dry_run']);
         $this->assertSame([
-            ['repository' => 'opentelemetry-php/sem-conv', 'version' => '1.45.0', 'target' => 'sem-conv-0', 'latest' => true, 'draft' => false, 'url' => 'https://github.com/x/y/releases/1'],
+            ['repository' => 'opentelemetry-php/sem-conv', 'version' => '1.45.0', 'target' => 'sem-conv-0', 'latest' => true, 'prerelease' => false, 'draft' => false, 'url' => 'https://github.com/x/y/releases/1'],
         ], $this->json()['releases']);
         $this->assertStringContainsString('[CREATED] opentelemetry-php/sem-conv 1.45.0', $this->errors());
     }
@@ -1094,7 +1151,7 @@ class ReleaseCommandTest extends TestCase
 
         $this->assertSame(1, $status);
         $this->assertFalse($this->json()['completed']);
-        $this->assertStringContainsString('releases/latest: 500 Server Error', $this->errors());
+        $this->assertStringContainsString('releases?per_page=100: 500 Server Error', $this->errors());
     }
 
     public function test_json_format_is_printed_when_the_run_crashes(): void
@@ -1176,7 +1233,7 @@ class ReleaseCommandTest extends TestCase
     {
         return [
             'branch' => ['/git/ref'],
-            'latest release' => ['/releases/latest'],
+            'latest release' => ['/releases?'],
             'split commits' => ['/commits?sha='],
             'compare' => ['/compare/'],
         ];
@@ -1253,7 +1310,7 @@ class ReleaseCommandTest extends TestCase
     }
 
     /**
-     * @return array<string, array{0: string, 1: string, 2: ?string}>
+     * @return array<string, array{0: string, 1: ?string, 2: ?string}>
      */
     private function splits(): array
     {
@@ -1457,9 +1514,9 @@ class ReleaseCommandTest extends TestCase
             $commit = static fn (string $message): array => ['sha' => 'abc', 'commit' => ['message' => $message, 'tree' => ['sha' => 'any']]];
             $response = match (true) {
                 str_ends_with($url, "/repos/opentelemetry-php/{$project}") => $json(['full_name' => "opentelemetry-php/{$project}"]),
-                str_contains($url, "/{$project}/releases/latest") => $this->latestStatus !== 200
+                str_contains($url, "/{$project}/releases?") => $this->latestStatus !== 200
                     ? $json(['message' => 'Server Error'], $this->latestStatus)
-                    : $json(['tag_name' => $latest, 'created_at' => '2026-01-01T00:00:00Z']),
+                    : $json($latest === null ? [] : [['tag_name' => $latest, 'created_at' => '2026-01-01T00:00:00Z', 'draft' => false]]),
                 str_contains($url, "/{$project}/commits?sha=") && $this->splitStatus !== 200 => $json(['message' => 'API rate limit exceeded'], $this->splitStatus),
                 //without since, the walk reaches the released commit, whose tree is the checkout's
                 //when nothing has changed since

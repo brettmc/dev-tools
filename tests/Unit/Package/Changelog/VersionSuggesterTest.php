@@ -93,7 +93,8 @@ class VersionSuggesterTest extends TestCase
         $suggestion = (new VersionSuggester())->suggest($latest, new UnreleasedChanges(['Added' => ['a']]));
 
         $this->assertNull($suggestion->version);
-        $this->assertStringContainsString('pre-release', $suggestion->reason);
+        $this->assertTrue($suggestion->undecided);
+        $this->assertSame("latest release {$latest} is a pre-release, choose the next pre-release or the final version", $suggestion->reason);
     }
 
     public static function providePreReleases(): Generator

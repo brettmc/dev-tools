@@ -43,9 +43,7 @@ class PeclTagCommandTest extends TestCase
             return match ($url) {
                 self::API => $json(['full_name' => 'open-telemetry/opentelemetry-php-instrumentation']),
                 self::API . '/git/ref/heads/main' => $json(['ref' => 'refs/heads/main', 'object' => ['sha' => 'abc123']]),
-                self::API . '/releases/latest' => $this->latest === null
-                    ? $json(['message' => 'Not Found'], 404)
-                    : $json(['tag_name' => $this->latest, 'created_at' => '2026-01-01T00:00:00Z']),
+                self::API . '/releases?per_page=100' => $json($this->latest === null ? [] : [['tag_name' => $this->latest, 'created_at' => '2026-01-01T00:00:00Z', 'draft' => false]]),
                 self::API . '/git/tags' => $this->tagStatus === 201
                     ? $json(['sha' => 'tag-sha', 'url' => self::API . '/git/tags/tag-sha'], 201)
                     : $json(['message' => 'Resource not accessible by integration'], $this->tagStatus),

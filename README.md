@@ -345,7 +345,9 @@ changes. With `--format=markdown`, references such as `[#12]` in those entries a
 for the dashboard below.
 
 A package with changes gets no suggestion when its latest tag is a pre-release or can't be parsed.
-These are listed after the table. Choose a version at the prompt or with `--set`.
+These are listed after the table. Choose a version at the prompt or with `--set`. After `1.0.0-RC1`,
+that is the next pre-release, `1.0.0-RC2`, or the final `1.0.0`. A first pre-release is set the same
+way, as in `--set=open-telemetry/sdk-configuration=1.0.0-RC1`.
 
 The checkout needs `composer install` even for `--dry-run`, as the `#[PackageDependency]` attributes
 are read through its autoloader. A checkout with no root `composer.json`, or one without `extra.spi`,
@@ -722,6 +724,10 @@ latest release. The release notes are the body of that section, followed by a co
 with changes must have a `CHANGELOG.md` with a section for the version released. Otherwise the run
 stops, or warns with `--dry-run`.
 
+A package's latest release is its highest version, pre-releases included. A version Composer treats
+as less than stable, such as `1.0.0-RC1` or `2.0.0-beta.1`, is released as a GitHub pre-release and is
+never marked latest, so the latest badge stays on the last stable release.
+
 Packages are tagged in the order `release:prep` prints, and the order is printed. When the
 checkout's branch alias of a released package does not cover the version tagged, the run ends with a
 reminder to run [update:branch-alias](#update-branch-aliases). After a prepared release there is no
@@ -778,7 +784,7 @@ instead.
 For each package with changes, the run lists the changes and the latest release, then asks:
 
 - the version. Blank accepts the version in its `CHANGELOG.md`, and `skip` skips the package.
-- whether the release should be marked latest
+- whether the release should be marked latest. This isn't asked for a pre-release, which can't be.
 - whether it should be a draft, so you can edit the notes before publishing
 
 A failed release request stops the run, as later packages may need that one.
@@ -788,7 +794,7 @@ A failed release request stops the run, as later packages may need that one.
 With `--no-interaction`, nothing is asked and nothing unexpected is let through:
 
 - Each package with changes is released as its newest dated changelog version, as the latest release
-  and not as a draft.
+  unless it is a pre-release, and not as a draft.
 - A package with changes but no dated section newer than its latest release is skipped, and named,
   before its split is checked.
 - A package with changes but no `CHANGELOG.md` stops the run before anything is tagged.
@@ -808,7 +814,7 @@ errors go to stderr. The object is printed however the run ends, so a workflow c
     "dry_run": false,
     "sha": "4f1c2e9",
     "releases": [
-        {"repository": "opentelemetry-php/api", "version": "1.11.0", "target": "9b0d7a1", "latest": true, "draft": false, "url": "https://github.com/opentelemetry-php/api/releases/tag/1.11.0"}
+        {"repository": "opentelemetry-php/api", "version": "1.11.0", "target": "9b0d7a1", "latest": true, "prerelease": false, "draft": false, "url": "https://github.com/opentelemetry-php/api/releases/tag/1.11.0"}
     ],
     "skipped": [
         {"repository": "opentelemetry-php/context", "reason": "no CHANGELOG.md section newer than 1.4.0"}

@@ -861,7 +861,7 @@ class ReleasePrepCommandTest extends TestCase
         $this->assertSame(Command::FAILURE, $this->prep(['--format' => 'json'], ['interactive' => false, 'capture_stderr_separately' => true]));
 
         $this->assertFalse(json_decode($this->tester->getDisplay(), true, flags: JSON_THROW_ON_ERROR)['completed']);
-        $this->assertStringContainsString('releases/latest: 500', $this->tester->getErrorOutput());
+        $this->assertStringContainsString('releases?per_page=100: 500', $this->tester->getErrorOutput());
     }
 
     public function test_dashboard_format_prints_only_the_issue_body_on_stdout(): void
@@ -1048,6 +1048,29 @@ class ReleasePrepCommandTest extends TestCase
         $this->assertSame(Command::SUCCESS, $this->prep(['--set' => ['configuration=0.10.0']], ['interactive' => false]));
         $this->assertSame('0.10.x-dev', $this->branchAlias('src/Config/SDK'));
         $this->assertStringContainsString('open-telemetry/sdk-configuration: 1.0.x-dev -> 0.10.x-dev, lowered', $this->tester->getDisplay());
+    }
+
+    public function test_set_prepares_a_pre_release(): void
+    {
+        $this->releases = ['configuration' => '0.12.0'];
+        $this->monorepo(['src/Config/SDK' => ['configuration', self::ADDED]]);
+        $this->alias('src/Config/SDK', 'open-telemetry/sdk-configuration', '0.12.x-dev');
+
+        $this->assertSame(Command::SUCCESS, $this->prep(['--set' => ['configuration=1.0.0-RC1']], ['interactive' => false]));
+        $this->assertStringContainsString("## Unreleased\n\n## 1.0.0-RC1 - 2026-11-03\n", $this->changelog('src/Config/SDK'));
+        $this->assertSame('1.0.x-dev', $this->branchAlias('src/Config/SDK'));
+    }
+
+    public function test_final_release_after_a_pre_release_keeps_its_alias(): void
+    {
+        $this->releases = ['configuration' => '1.0.0-RC1'];
+        $this->monorepo(['src/Config/SDK' => ['configuration', self::ADDED]]);
+        $this->alias('src/Config/SDK', 'open-telemetry/sdk-configuration', '1.0.x-dev');
+
+        $this->assertSame(Command::SUCCESS, $this->prep(['--set' => ['configuration=1.0.0']], ['interactive' => false]));
+        $this->assertStringContainsString('## 1.0.0 - 2026-11-03', $this->changelog('src/Config/SDK'));
+        $this->assertSame('1.0.x-dev', $this->branchAlias('src/Config/SDK'));
+        $this->assertStringNotContainsString('major release', $this->tester->getDisplay());
     }
 
     public function test_package_skipped_at_the_prompt_keeps_its_alias(): void
@@ -1338,12 +1361,10 @@ class ReleasePrepCommandTest extends TestCase
             if ($this->latestStatus !== 200) {
                 return new Response($this->latestStatus);
             }
-            preg_match('#/repos/opentelemetry-php/([^/]+)/releases/latest#', $url, $m);
+            preg_match('#/repos/opentelemetry-php/([^/]+)/releases\?#', $url, $m);
             $tag = $this->releases[$m[1] ?? ''] ?? null;
 
-            return $tag === null
-                ? new Response(404)
-                : new Response(200, [], json_encode(['tag_name' => $tag, 'created_at' => '2026-01-01T00:00:00Z']));
+            return new Response(200, [], json_encode($tag === null ? [] : [['tag_name' => $tag, 'created_at' => '2026-01-01T00:00:00Z', 'draft' => false]]));
         });
         $reader = $this->createMock(PackageDependencyReader::class);
         $reader->method('read')->willReturnCallback(fn (): ProviderDependencies => $this->readError !== null

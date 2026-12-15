@@ -29,7 +29,9 @@ final class VersionSuggester
             return new VersionSuggestion(null, sprintf('cannot parse latest release "%s"', $latest), [], true);
         }
         if ($m[4] !== '') {
-            return new VersionSuggestion(null, sprintf('latest release %s is a pre-release', $latest), [], true);
+            //the next release could be another pre-release or the final version, and the
+            //changelog cannot say which
+            return new VersionSuggestion(null, sprintf('latest release %s is a pre-release, choose the next pre-release or the final version', $latest), [], true);
         }
         [, $major, $minor, $patch] = $m;
 
