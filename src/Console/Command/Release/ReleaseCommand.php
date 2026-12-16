@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenTelemetry\DevTools\Console\Command\Release;
 
 use Composer\Semver\Comparator;
+use Composer\Semver\VersionParser;
 use OpenTelemetry\DevTools\Console\Release\Commit;
 use OpenTelemetry\DevTools\Console\Release\Diff;
 use OpenTelemetry\DevTools\Console\Release\GitHub;
@@ -39,7 +40,7 @@ class ReleaseCommand extends AbstractReleaseCommand
      * @var list<array{0: Repository, 1: string}> packages released by this run, with their version
      */
     private array $released = [];
-    /** @var list<array{repository: string, version: string, target: string, latest: bool, draft: bool, url: ?string}> */
+    /** @var list<array{repository: string, version: string, target: string, latest: bool, prerelease: bool, draft: bool, url: ?string}> */
     private array $releases = [];
     /** @var list<array{repository: string, reason: string}> */
     private array $skipped = [];
@@ -641,7 +642,7 @@ class ReleaseCommand extends AbstractReleaseCommand
                 return true;
             }
             $newVersion = $suggested;
-            $makeLatest = true;
+            $makeLatest = !self::is_prerelease($newVersion);
             $isDraft = false;
         } else {
             $prompt = $suggested === null
@@ -654,7 +655,12 @@ class ReleaseCommand extends AbstractReleaseCommand
 
                 return true;
             }
-            $makeLatest = $this->confirm('<question>Make this the latest release (Y/n)?</question>', true);
+            if (self::is_prerelease($newVersion)) {
+                $this->output->writeln("<info>{$newVersion} is a pre-release, so it is not marked latest</info>");
+                $makeLatest = false;
+            } else {
+                $makeLatest = $this->confirm('<question>Make this the latest release (Y/n)?</question>', true);
+            }
             $isDraft = $this->confirm('<question>Make this release a draft (y/N)?</question>', false);
         }
         $release->version = $newVersion;
@@ -710,19 +716,29 @@ class ReleaseCommand extends AbstractReleaseCommand
     }
 
     /**
+     * Whether Composer would treat $version as less than stable, as for 1.0.0-RC1. GitHub marks it
+     * a pre-release, which cannot be the latest release.
+     */
+    private static function is_prerelease(string $version): bool
+    {
+        return VersionParser::parseStability($version) !== 'stable';
+    }
+
+    /**
      * @return bool false when the release failed. Later packages may need this one, so the run
      *              stops there.
      */
     private function do_release(Repository $repository, Release $release, bool $makeLatest, bool $isDraft): bool
     {
         $url = "https://api.github.com/repos/{$repository->downstream}/releases";
+        $prerelease = self::is_prerelease($release->version);
         $body = [
             'tag_name' => $release->version,
             'target_commitish' => $this->target($repository),
             'name' => "Release {$release->version}",
             'body' => $release->notes,
             'draft' => $isDraft,
-            'prerelease' => false,
+            'prerelease' => $prerelease,
             'generate_release_notes' => false,
             'make_latest' => $makeLatest ? 'true' : 'false',
         ];
@@ -731,6 +747,7 @@ class ReleaseCommand extends AbstractReleaseCommand
             'version' => $release->version,
             'target' => $this->target($repository),
             'latest' => $makeLatest,
+            'prerelease' => $prerelease,
             'draft' => $isDraft,
             'url' => null,
         ];

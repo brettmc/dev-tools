@@ -44,12 +44,10 @@ class ReleaseListCommandTest extends TestCase
             if (preg_match('#/repos/opentelemetry-php/[^/]+$#', $url) === 1) {
                 return new Response(200, [], json_encode(['full_name' => substr($url, strlen('https://api.github.com/repos/'))]));
             }
-            preg_match('#/repos/opentelemetry-php/([^/]+)/releases/latest$#', $url, $m);
+            preg_match('#/repos/opentelemetry-php/([^/]+)/releases\?per_page=100$#', $url, $m);
             $version = $this->latest[$m[1] ?? ''] ?? null;
 
-            return $version === null
-                ? new Response(404)
-                : new Response(200, [], json_encode(['tag_name' => $version, 'created_at' => '2026-01-01T00:00:00Z']));
+            return new Response(200, [], json_encode($version === null ? [] : [['tag_name' => $version, 'created_at' => '2026-01-01T00:00:00Z', 'draft' => false]]));
         });
         $this->tester = new CommandTester(new ReleaseListCommand(new GitHub($client)));
     }
@@ -61,8 +59,8 @@ class ReleaseListCommandTest extends TestCase
         $this->assertSame(Command::SUCCESS, $status);
         $this->assertSame([], preg_grep('#raw\.githubusercontent\.com#', $this->urls));
         $this->assertSame([
-            'https://api.github.com/repos/opentelemetry-php/api/releases/latest',
-            'https://api.github.com/repos/opentelemetry-php/sdk/releases/latest',
+            'https://api.github.com/repos/opentelemetry-php/api/releases?per_page=100',
+            'https://api.github.com/repos/opentelemetry-php/sdk/releases?per_page=100',
         ], $this->urls);
         $this->assertMatchesRegularExpression('/api\s+\|\s+1\.10\.0/', $this->tester->getDisplay());
         $this->assertMatchesRegularExpression('/sdk\s+\|\s+0\.9\.0/', $this->tester->getDisplay());

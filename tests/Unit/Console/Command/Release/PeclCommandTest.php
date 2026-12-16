@@ -65,8 +65,8 @@ class PeclCommandTest extends TestCase
             $json = static fn (mixed $data): Response => new Response(200, [], json_encode($data));
 
             return match (true) {
-                $this->latestStatus !== 200 && str_ends_with($url, '/releases/latest') => new Response($this->latestStatus, [], '{"message": "Server Error"}'),
-                str_ends_with($url, '/releases/latest') => $json(['tag_name' => '1.2.0', 'created_at' => '2026-01-01T00:00:00Z']),
+                $this->latestStatus !== 200 && str_ends_with($url, '/releases?per_page=100') => new Response($this->latestStatus, [], '{"message": "Server Error"}'),
+                str_ends_with($url, '/releases?per_page=100') => $json([['tag_name' => '1.2.0', 'created_at' => '2026-01-01T00:00:00Z', 'draft' => false]]),
                 str_ends_with($url, '/repos/open-telemetry/opentelemetry-php-instrumentation/git/ref/heads/main') => $json(['object' => ['sha' => $this->mainTip]]),
                 default => new Response(404),
             };

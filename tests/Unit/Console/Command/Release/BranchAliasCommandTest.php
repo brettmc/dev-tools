@@ -242,10 +242,11 @@ class BranchAliasCommandTest extends TestCase
      */
     private function executeWithRelease(string $path, string $version, array $options = [], bool $interactive = true): int
     {
-        $response = new Response(200, [], json_encode([
+        $response = new Response(200, [], json_encode([[
             'tag_name' => $version,
             'created_at' => '2026-01-01T00:00:00Z',
-        ]));
+            'draft' => false,
+        ]]));
         $client = $this->createMock(ClientInterface::class);
         $client->method('sendRequest')->willReturnCallback(function (RequestInterface $request) use ($response): Response {
             $this->authorizations[] = $request->getHeaderLine('Authorization');
