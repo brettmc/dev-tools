@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenTelemetry\DevTools\Package\Php;
 
+use OpenTelemetry\DevTools\Util\MarkedBlock;
 use RuntimeException;
 
 /**
@@ -54,28 +55,11 @@ final class SupportDocs
     {
         $found = 0;
         foreach ($blocks as $name => $content) {
-            $start = "<!-- {$name}:start -->";
-            $end = "<!-- {$name}:end -->";
-            //keep the line endings of the file
-            $eol = str_contains($text, "\r\n") ? "\r\n" : "\n";
-            $content = str_replace("\n", $eol, $content);
-            $starts = substr_count($text, $start);
-            $ends = substr_count($text, $end);
-            if ($starts === 0 && $ends === 0) {
+            $replaced = MarkedBlock::replace($text, $name, $content);
+            if ($replaced === null) {
                 continue;
             }
-            if ($starts !== 1 || $ends !== 1 || strpos($text, $start) > strpos($text, $end)) {
-                throw new RuntimeException("The {$name} block needs its markers {$start} and {$end} exactly once, in that order");
-            }
             $found++;
-            $replaced = preg_replace_callback(
-                '/' . preg_quote($start, '/') . '.*?' . preg_quote($end, '/') . '/s',
-                static fn (): string => "{$start}{$eol}{$content}{$eol}{$end}",
-                $text,
-            );
-            if ($replaced === null) {
-                throw new RuntimeException("Could not replace the {$name} block: " . preg_last_error_msg());
-            }
             $text = $replaced;
         }
         if ($found === 0) {

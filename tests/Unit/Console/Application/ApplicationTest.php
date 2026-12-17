@@ -6,6 +6,7 @@ namespace OpenTelemetry\DevTools\Tests\Unit\Console\Application;
 
 use OpenTelemetry\DevTools\Console\Application\Application;
 use OpenTelemetry\DevTools\Console\Command\Changelog\ChangelogCheckCommand;
+use OpenTelemetry\DevTools\Console\Command\Packages\BadgesCommand;
 use OpenTelemetry\DevTools\Console\Command\Packages\SpiCheckCommand;
 use OpenTelemetry\DevTools\Console\Command\Packages\ValidatePackagesCommand;
 use OpenTelemetry\DevTools\Console\Command\Release\ReleasePrCheckCommand;
@@ -21,6 +22,7 @@ class ApplicationTest extends TestCase
     private const COMMAND_CLASSES = [
         ValidatePackagesCommand::class,
         SpiCheckCommand::class,
+        BadgesCommand::class,
         ChangelogCheckCommand::class,
         ReleasePrCommand::class,
         ReleasePrStaleCommand::class,

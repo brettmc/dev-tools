@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OpenTelemetry\DevTools\Console\Application;
 
 use OpenTelemetry\DevTools\Console\Command\Changelog\ChangelogCheckCommand;
+use OpenTelemetry\DevTools\Console\Command\Packages\BadgesCommand;
 use OpenTelemetry\DevTools\Console\Command\Packages\SpiCheckCommand;
 use OpenTelemetry\DevTools\Console\Command\Packages\ValidatePackagesCommand;
 use OpenTelemetry\DevTools\Console\Command\Php\PhpSupportCommand;
@@ -45,6 +46,7 @@ class Application extends BaseApplication
             new ReleasePrStaleCommand(),
             new ReleasePrCheckCommand(),
             new SpiCheckCommand(),
+            new BadgesCommand(),
             new ChangelogCheckCommand(),
             new PhpSupportCommand(),
             new PhpSupportIssuesCommand(),

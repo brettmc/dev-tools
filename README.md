@@ -55,6 +55,7 @@ PECL.
   - [Read the result as JSON](#read-the-result-as-json)
 - [Update branch aliases](#update-branch-aliases)
 - [Check SPI package dependencies](#check-spi-package-dependencies)
+- [Write the package badges](#write-the-package-badges)
 - [Check PHP version support](#check-php-version-support)
   - [Write the supported versions into the docs](#write-the-supported-versions-into-the-docs)
   - [Open issues to drop or add a version](#open-issues-to-drop-or-add-a-version)
@@ -75,6 +76,7 @@ PECL.
 | `release:run` | Tags and releases the split repositories | Required |
 | `update:branch-alias` | Moves each package's `dev-main` alias to its latest release | Optional |
 | `packages:spi:check` | Checks `#[PackageDependency]` constraints against the monorepo | Not used |
+| `packages:badges` | Writes each split package's CI and coverage badges, and the root README's table of them | Not used |
 | `php:support` | Shows the PHP versions a project supports, and writes them to its docs | Not used |
 | `php:support:issues` | Opens issues to drop or add a PHP version, from Markdown templates | Required |
 | `packages:composer:validate` | Runs `composer validate` on each package | Not used |
@@ -922,6 +924,68 @@ and autoloader. It prints a row per attribute. It exits non-zero when:
 - an alias or `replace` entry does not satisfy a constraint
 - a provider registered in `extra.spi` does not load
 - the outdated check fails
+
+## Write the package badges
+
+Each split package's README shows a CI badge and, where its coverage is measured, a Codecov badge. The
+split repositories publish the same README, so the badges link to the monorepo, named by
+`.gitsplit.yml`'s `project_url`. The root README has a table of every package with its badges.
+
+`packages:badges` writes both between markers:
+
+```markdown
+<!-- package-badges:start -->
+<!-- package-badges:end -->
+```
+
+in each package's `README.md`, and
+
+```markdown
+<!-- package-table:start -->
+<!-- package-table:end -->
+```
+
+in the root `README.md`. A package is a `.gitsplit.yml` split with a `composer.json`, unless that sets
+`extra.ci.skip`. Its name is its prefix without a leading `src/`.
+
+Codecov tells the packages apart in one of two ways, chosen with `--coverage`:
+
+- `flag`: each package's tests upload on their own, with the package's name as the flag. A package
+  with its own `phpunit.xml.dist` gets a coverage badge.
+- `component`: one upload, divided by path into the components in `codecov.yml`. A package gets a
+  coverage badge when a component has its prefix followed by `/**` as a path. A component that
+  matches no package fails the command.
+
+```yaml
+component_management:
+  individual_components:
+    - component_id: sdk
+      paths:
+        - "src/SDK/**"
+```
+
+```shell
+cd opentelemetry-php-contrib
+vendor/bin/otel packages:badges --workflow='project-{slug}.yml' --write
+
+cd opentelemetry-php
+vendor/bin/otel packages:badges --coverage=component --check
+```
+
+| Option | Meaning |
+|---|---|
+| `--path` | Monorepo checkout (default: working directory) |
+| `--workflow` | The workflow file the CI badge shows (default: `php.yml`). `{slug}` is the package's name in lower case, with `/` as `-` |
+| `--coverage` | `flag` (default) or `component` |
+| `--write` | Write the badges and the table between the markers |
+| `--check` | Fail if the text between the markers is out of date |
+
+Without `--write` or `--check`, it lists the packages and how their coverage is measured. `--write`
+and `--check` fail, and write nothing, when:
+
+- a package or the root has no `README.md`
+- a README has no markers, or they aren't a pair
+- a `codecov.yml` component matches no package
 
 ## Check PHP version support
 
