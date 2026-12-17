@@ -984,8 +984,9 @@ Without `--write` or `--check`, it lists the packages and how their coverage is 
 and `--check` fail, and write nothing, when:
 
 - a package or the root has no `README.md`
+- a package's `composer.json` doesn't parse
 - a README has no markers, or they aren't a pair
-- a `codecov.yml` component matches no package
+- a `codecov.yml` component matches no package, or two match the same one
 
 ## Check PHP version support
 

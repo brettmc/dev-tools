@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OpenTelemetry\DevTools\Package\Badges;
 
+use JsonException;
 use OpenTelemetry\DevTools\Package\GitSplit\MonorepoCheckout;
 use RuntimeException;
 use Symfony\Component\Yaml\Exception\ParseException;
@@ -44,21 +45,26 @@ final class Packages
         $components = $coverage === Badges::COMPONENT ? self::components($path) : [];
 
         $list = [];
+        $problems = [];
+        $owned = [];
         foreach ($checkout->prefixes as $prefix) {
-            $composer = self::json("{$path}/{$prefix}/composer.json");
+            $composer = self::composer($path, "{$prefix}/composer.json");
             if ($composer === null || ($composer['extra']['ci']['skip'] ?? false) === true) {
                 continue;
             }
+            $ids = self::componentsOf($prefix, $components);
+            if (count($ids) > 1) {
+                $problems[] = sprintf('%s components %s both have %s/**, so its coverage badge could show either', self::CODECOV_FILE, implode(' and ', $ids), $prefix);
+            }
+            $owned = [...$owned, ...$ids];
             $list[] = new Package($prefix, match ($coverage) {
-                Badges::COMPONENT => self::componentOf($prefix, $components),
+                Badges::COMPONENT => $ids[0] ?? null,
                 default => is_file("{$path}/{$prefix}/phpunit.xml.dist") ? Package::nameOf($prefix) : null,
             });
         }
 
-        $measured = array_map(static fn (Package $package): ?string => $package->coverage, $list);
-        $problems = [];
         foreach (array_keys($components) as $id) {
-            if (!in_array($id, $measured, true)) {
+            if (!in_array($id, $owned, true)) {
                 $problems[] = self::CODECOV_FILE . " component {$id} is no package: none of its paths is a package prefix followed by /**";
             }
         }
@@ -68,16 +74,11 @@ final class Packages
 
     /**
      * @param array<string, list<string>> $components
+     * @return list<string> the ids of the components with the prefix followed by `/**` as a path
      */
-    private static function componentOf(string $prefix, array $components): ?string
+    private static function componentsOf(string $prefix, array $components): array
     {
-        foreach ($components as $id => $paths) {
-            if (in_array("{$prefix}/**", $paths, true)) {
-                return $id;
-            }
-        }
-
-        return null;
+        return array_keys(array_filter($components, static fn (array $paths): bool => in_array("{$prefix}/**", $paths, true)));
     }
 
     /**
@@ -107,10 +108,21 @@ final class Packages
         return $components;
     }
 
-    private static function json(string $file): ?array
+    /**
+     * The decoded file, or null when there is none.
+     */
+    private static function composer(string $path, string $file): ?array
     {
-        $json = is_file($file) ? json_decode((string) file_get_contents($file), true) : null;
+        if (!is_file("{$path}/{$file}")) {
+            return null;
+        }
 
-        return is_array($json) ? $json : null;
+        try {
+            $json = json_decode((string) file_get_contents("{$path}/{$file}"), true, flags: JSON_THROW_ON_ERROR);
+        } catch (JsonException $e) {
+            throw new RuntimeException("{$file} does not parse: {$e->getMessage()}", 0, $e);
+        }
+
+        return is_array($json) ? $json : [];
     }
 }

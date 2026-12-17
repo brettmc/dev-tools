@@ -70,6 +70,17 @@ class PackagesTest extends TestCase
         $this->assertEquals([new Package('src/Aws', null)], Packages::read($this->root->url(), Badges::FLAG)->list);
     }
 
+    public function test_a_composer_json_that_does_not_parse_is_refused_naming_it(): void
+    {
+        $this->splits('src/Aws');
+        $this->write('src/Aws/composer.json', '{');
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('src/Aws/composer.json does not parse: Syntax error');
+
+        Packages::read($this->root->url(), Badges::FLAG);
+    }
+
     public function test_component_coverage_is_measured_for_a_package_with_a_component(): void
     {
         $this->splits('src/SDK', 'src/SemConv', 'src/Contrib/Otlp');
@@ -100,6 +111,17 @@ class PackagesTest extends TestCase
 
         $this->assertSame(
             ['codecov.yml component gone is no package: none of its paths is a package prefix followed by /**'],
+            Packages::read($this->root->url(), Badges::COMPONENT)->problems,
+        );
+    }
+
+    public function test_two_components_of_one_package_are_a_problem(): void
+    {
+        $this->splits('src/SDK');
+        $this->codecov([['sdk', ['src/SDK/**']], ['sdk_again', ['src/SDK/**']]]);
+
+        $this->assertSame(
+            ['codecov.yml components sdk and sdk_again both have src/SDK/**, so its coverage badge could show either'],
             Packages::read($this->root->url(), Badges::COMPONENT)->problems,
         );
     }

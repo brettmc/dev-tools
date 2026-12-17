@@ -122,12 +122,28 @@ class BadgesCommand extends BaseCommand
             $output->writeln('Updated ' . OutputFormatter::escape($file));
         }
         if ($updates !== [] && !$write) {
-            $output->writeln('Run <info>otel ' . self::NAME . ' --write</info> to update them.');
+            $output->writeln('Run <info>' . OutputFormatter::escape($this->writeCommand($input)) . '</info> to update them.');
 
             return Command::FAILURE;
         }
 
         return Command::SUCCESS;
+    }
+
+    /**
+     * The command that writes what --check found out of date: the same checkout, workflow and coverage.
+     */
+    private function writeCommand(InputInterface $input): string
+    {
+        $options = [];
+        foreach (['path', 'workflow', 'coverage'] as $name) {
+            $value = $input->getOption($name);
+            if ($value !== null) {
+                $options[] = "--{$name}=" . escapeshellarg((string) $value);
+            }
+        }
+
+        return implode(' ', ['otel', self::NAME, ...$options, '--write']);
     }
 
     /**

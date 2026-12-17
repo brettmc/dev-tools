@@ -95,8 +95,18 @@ class BadgesCommandTest extends TestCase
         $this->assertStringContainsString('src/Symfony/README.md is out of date', $display);
         $this->assertStringContainsString('src/Aws/README.md is out of date', $display);
         $this->assertMatchesRegularExpression('/^README\.md is out of date$/m', $display);
-        $this->assertStringContainsString('otel packages:badges --write', $display);
+        $this->assertStringContainsString("Run otel packages:badges --path='{$this->path}' --workflow='project-{slug}.yml' --coverage='flag' --write to update them.", $display);
         $this->assertSame("# Package\n\n" . self::markers('package-badges') . "\nUsage\n", $this->read('src/Aws/README.md'));
+    }
+
+    public function test_the_suggested_write_keeps_the_coverage_and_workflow_of_the_check(): void
+    {
+        $this->write('codecov.yml', "component_management:\n  individual_components:\n    - component_id: aws\n      paths:\n        - \"src/Aws/**\"\n");
+        $tester = $this->tester();
+
+        $tester->execute(['--path' => $this->path, '--coverage' => 'component', '--check' => true]);
+
+        $this->assertStringContainsString("Run otel packages:badges --path='{$this->path}' --workflow='php.yml' --coverage='component' --write to update them.", $tester->getDisplay());
     }
 
     public function test_a_package_readme_without_markers_fails_and_nothing_is_written(): void
